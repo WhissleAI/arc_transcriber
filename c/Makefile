@@ -21,7 +21,7 @@ ARC_ORT ?=
 ifneq ($(ARC_ORT),)
 NFT2_BE := src/arc_nft2_ort.c
 B ?= build/nft2
-CFLAGS += -I$(ARC_ORT)/include -DARC_HAVE_ORT
+CFLAGS += -I$(ARC_ORT)/include -I$(ARC_ORT)/include/onnxruntime -DARC_HAVE_ORT   # release tarball layout, or Homebrew's include/onnxruntime/
 LDLIBS += -L$(ARC_ORT)/lib -lonnxruntime -Wl,-rpath,$(abspath $(ARC_ORT))/lib
 else
 NFT2_BE := src/arc_nft2_none.c
@@ -58,9 +58,9 @@ $(B)/arc-parity: tools/arc_parity.c tools/json_out.h $(B)/libarc.a
 	$(CC) $(CFLAGS) $< $(B)/libarc.a $(LDLIBS) -o $@
 $(B)/arc-nft2: tools/arc_nft2.c tools/json_out.h $(B)/libarc.a
 	$(CC) $(CFLAGS) $< $(B)/libarc.a $(LDLIBS) -o $@
-$(B)/arc-at2: tools/arc_at2.c $(B)/libarc.a
+$(B)/arc-at2: tools/arc_at2.c tools/arc_model_name.h $(B)/libarc.a
 	$(CC) $(CFLAGS) $< $(B)/libarc.a $(LDLIBS) -o $@
-$(B)/arc-at2-stream: tools/arc_at2_stream.c $(B)/libarc.a
+$(B)/arc-at2-stream: tools/arc_at2_stream.c tools/arc_model_name.h $(B)/libarc.a
 	$(CC) $(CFLAGS) $< $(B)/libarc.a $(LDLIBS) -o $@
 $(B)/nft2-app-example: examples/nft2_app.c include/arc.h $(B)/libarc.a
 	$(CC) $(CFLAGS) $< $(B)/libarc.a $(LDLIBS) -o $@
