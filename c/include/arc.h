@@ -660,6 +660,8 @@ typedef struct {
   float len_pen;         /* beam: score / length^len_pen (default 1) */
   int no_repeat_ngram;   /* never repeat an emitted n-gram (default 3; 0 off) */
   int max_len;           /* target tokens at most (default 160; also 3 x max(words, 4) + 10) */
+  int num_placeholders;  /* engines: spoken numbers -> placeholder markers, decoded each exactly once and restored as
+                          * Hindi-style numbers (digits, lakh / crore) (default 1) */
 } arc_at2_hindi_config;
 typedef struct {
   const float* cls;        /* [d_trunk] the trunk's CLS state */
@@ -670,6 +672,10 @@ typedef struct {
   int n_pieces;
   const float* audio;      /* [n_audio, d_trunk] the trunk's audio states (80 ms frames); NULL / 0 on the text path */
   int n_audio;
+  /* placeholder markers (arc_at2_hindi_n_markers groups: 4 number markers $ £ € ¥, then 6 entity markers): NULL =
+   * unconstrained; else need[g] = 1 if marker g must be emitted (exactly once; the end is banned until all are out)
+   * and 0 if it may not be emitted at all */
+  const int* need;
 } arc_at2_hindi_input;
 void arc_at2_hindi_config_default(arc_at2_hindi_config* c);
 arc_at2_hindi* arc_at2_hindi_create(const char* dir, const arc_at2_hindi_config* c, char* err, size_t err_len);
@@ -680,6 +686,11 @@ int arc_at2_hindi_translate_ids(arc_at2_hindi* h, const arc_at2_hindi_input* in,
 char* arc_at2_hindi_translate(arc_at2_hindi* h, const arc_at2_hindi_input* in, int beam);
 /* Target ids -> text (NLLB pieces, U+2581 = space); malloc'd (free()). */
 char* arc_at2_hindi_decode(const arc_at2_hindi* h, const int* ids, int n);
+/* The marker groups (10) and, for decoded ids, the text with number marker k replaced by num_text[k] (k < n_num;
+ * other markers dropped), spaces before Hindi / Latin punctuation removed; n_num = 0: the ids without markers.
+ * malloc'd (free()). */
+int arc_at2_hindi_n_markers(const arc_at2_hindi* h);
+char* arc_at2_hindi_restore(const arc_at2_hindi* h, const int* ids, int n, const char* const* num_text, int n_num);
 /* The utterance in Hindi, filled at the utterance's end by an engine with a Hindi model configured, else NULL. Valid
  * until arc_result_free. (A function rather than an arc_utt field, so the ABI stays 2.) */
 const char* arc_utt_hindi(const arc_result* r, int i);

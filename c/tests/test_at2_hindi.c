@@ -80,7 +80,7 @@ int main(int argc, char** argv) {
     /* the dump's padding (piece_word -1) is not part of the input */
     int L = 0;
     while (L < np_ && pw[L] >= 0) L++;
-    arc_at2_hindi_input in = {cls, words, (int)arc_json_num(arc_json_get(j, "n_words"), 0), pieces, pw, L, audio, na};
+    arc_at2_hindi_input in = {cls, words, (int)arc_json_num(arc_json_get(j, "n_words"), 0), pieces, pw, L, audio, na, NULL};
     if (!words) in.n_words = 0;
     for (int b = 0; b < nb; ++b) {
       const char* name = bl[b] == 1 ? "greedy" : "beam4";

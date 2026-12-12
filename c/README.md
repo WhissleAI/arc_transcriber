@@ -173,7 +173,7 @@ word rows or on the frame rows (80 ms). Decoding (`arc_at2_tags_decode`):
 | `sec` | sigmoid of the per-second mean logit (second s = frames with floor(0.08 t) = s) |
 | `fbin` | per-frame sigmoid |
 
-The heads of the leg-4 checkpoint (labels in `tags.json`):
+The heads of the release checkpoint (labels in `tags.json`):
 
 | head | kind | n | |
 |---|---|---|---|
@@ -218,7 +218,7 @@ the list check (an exact name / alias, or a partial name held by one entry) and 
 phonetic key) turn `not_in_list` / `abstain` into `linked` (`arc_name.via` "alias", "partial", "snap"). Thresholds
 `t_link` / `t_nil` (0.5) are in `tags.json`.
 
-### Parity (leg 4, 40 reference clips: 12 held-out test sources x 3 + 4 LibriSpeech test-clean, 295 s)
+### Parity (40 reference clips: 12 held-out test sources x 3 + 4 LibriSpeech test-clean, 295 s)
 
 | check | result |
 |---|---|
@@ -267,9 +267,33 @@ Model folder and graph I/O: [docs/at2_contract.md](docs/at2_contract.md#the-hind
 
 fp32 output is identical to PyTorch (ids and text) on 240 reference rows, greedy and beam 4.
 
+### Known model limitations (v2 release checkpoint)
+
+These come from the checkpoint and match PyTorch exactly; they are not libarc bugs.
+- Tags are weaker on short, typed, out-of-domain text: entity labels land on function words, and intents can be spurious.
+- The toxicity head (`tox`) over-fires, at about 0.5–0.8 on benign words. Keep its span threshold high, or leave it off by default, when you show `safety.toxicity.*` spans.
+
+### v2 model folder
+
+```
+at2-v2-int8/                   arc_at2_create(dir)
+  asr/      config.json, encoder.weights (int8, shared by encoder[_first]_70_{1,6}.onnx), decoder.onnx,
+            joint_enc.onnx, joint_net.onnx, frontend.npz, tokens.txt, tokenizer.model     (ONNX Runtime)
+  tags/     tags.json, tags.safetensors, linker.safetensors (fp16 n-gram table), tokenizer.model   (libarc C)
+  hindi/    hindi_bridge.onnx, hindi_step.int8.onnx (or hindi_step.onnx, fp32), hindi_vocab.json,
+            hindi_config.json                                                            (ONNX Runtime, optional)
+  SHA256SUMS, MANIFEST.json     sizes, hashes and the checkpoints each part was exported from
+```
+
+`asr/` and `hindi/` need libarc built with `make ARC_ORT=...`. Without `asr/`, only `arc_at2_tag_text` and
+`arc_at2_tag_words` work. A `hindi/` folder that holds only the int8 step graph uses it whatever `int8` says.
+
 ### v2 extras (opt-in) and speed
 
 - `arc_at2_set_hindi(m, 1, &cfg, err, n)` loads `<v2>/hindi` and fills `arc_utt_hindi(r, i)` for every final.
+  - With `cfg.num_placeholders` (on by default), each spoken number the tag layer's num head marks is replaced by a placeholder marker, up to 4 per utterance.
+  - The tag layer reruns on the rewritten words, the decoder must emit every marker exactly once, and each marker is restored as a Hindi-style number (digits, or lakh / crore).
+  - Code: `src/arc_at2_hnum.*`.
 - `arc_at2_keep_trunk(m, 1)` keeps the tag trunk's rows, `[CLS | T audio | W words]` × 512, for `arc_utt_trunk`.
 - `arc_at2_set_lookahead(m, "70,6")` picks the ASR chunking; the default is `asr/config.json`'s.
 - `build/nft2/arc-at2 V2 --manifest set.jsonl [--lookahead 70,6] [--hindi [--int8]]` runs it end to end.

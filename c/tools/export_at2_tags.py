@@ -113,7 +113,7 @@ def main():
                          wc_layers=cfg["wc_layers"], ff=4 * cfg["d"], max_pieces=512, max_words=1024, frame_s=0.08, ln_eps=1e-5),
                 heads=heads, linker=dict(ck["linker_cfg"], t_link=a.t_link, t_nil=a.t_nil, kinds=KINDS, kind_alias=KIND_ALIAS,
                                          bag_dtype="F16" if a.bag_f16 else "F32"),
-                sources=dict(asr="nemotron-speech-streaming-en-0.6b fine-tuned (Arc Transcriber v2 leg 4)",
+                sources=dict(asr="nemotron-speech-streaming-en-0.6b fine-tuned (Arc Transcriber v2 release checkpoint)",
                              tokenizer="the ASR model's SentencePiece BPE, 1024 pieces"))
     json.dump(meta, open(f"{a.out}/tags.json", "w"), indent=1)
     for f in ("tags.safetensors", "linker.safetensors", "tokenizer.model", "tags.json"):

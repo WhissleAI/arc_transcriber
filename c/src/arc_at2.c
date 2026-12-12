@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "arc_at2_hnum.h"
 #include "arc_at2_link.h"
 #include "arc_at2_tags.h"
 #include "arc_engine.h"
@@ -27,6 +28,7 @@ struct arc_at2 {
   void* asr;   /* arc_at2_asr*, opened on first use */
   int asr_tried;
   arc_at2_hindi* hindi;   /* arc_at2_set_hindi: translate each final (off by default) */
+  int hindi_num;          /* its config's num_placeholders */
   int keep_trunk;         /* arc_at2_keep_trunk: the trunk rows in each result */
   char lookahead[16];     /* arc_at2_set_lookahead; empty = the ASR config's default */
 };
@@ -56,6 +58,7 @@ int arc_at2_set_hindi(arc_at2* m, int on, const arc_at2_hindi_config* c, char* e
   char p[1200];
   snprintf(p, sizeof p, "%s/hindi", m->dir);
   m->hindi = arc_at2_hindi_create(p, c, err, err_len);
+  m->hindi_num = c->num_placeholders;
   return m->hindi ? 0 : -1;
 }
 
@@ -160,6 +163,74 @@ typedef struct {
   float start, end;   /* < 0: no times */
 } wtime;
 
+/* The Hindi of one final: the trunk rows and pieces as they are, or (num_placeholders) with the spoken numbers the num
+ * head marks rewritten to markers, the trunk run again on those words, a constrained decode and the numbers restored */
+static char* hindi_final(arc_at2* m, const float* H, int T, const char** words, int nw, const arc_at2_tag_out* to,
+                         const arc_at2_decoded* d, const int* pc, const int* pw, int L) {
+  arc_at2_tags* tg = m->tags;
+  if (!m->hindi_num) {
+    arc_at2_hindi_input in = {.cls = to->trunk, .words = to->W ? to->trunk + (size_t)(1 + to->T) * to->D : NULL,
+                              .n_words = to->W, .pieces = pc, .piece_word = pw, .n_pieces = L,
+                              .audio = to->T ? to->trunk + to->D : NULL, .n_audio = to->T};
+    return arc_at2_hindi_translate(m->hindi, &in, 0);
+  }
+  /* the num head's label per word ("" = none) gates the number runs */
+  int hn = arc_at2_tags_head_index(tg, "num");
+  const char** gate = arc_calloc(sizeof(char*) * (size_t)(to->W + 1));
+  for (int w = 0; w < to->W; ++w) {
+    gate[w] = "";
+    if (hn >= 0 && d->p[hn]) {
+      const arc_at2_head* hd = arc_at2_tags_head(tg, hn);
+      const float* row = d->p[hn] + (size_t)w * hd->n;
+      int c = 0;
+      for (int k = 1; k < hd->n; ++k)
+        if (row[k] > row[c]) c = k;
+      if (c > 0) gate[w] = hd->labels[c];
+    }
+  }
+  char** w2 = NULL;
+  char* rst[ARC_AT2_NUM_MARKERS] = {0};
+  int n2 = 0;
+  int nm = arc_at2_num_rewrite(words, nw, gate, to->W, &w2, &n2, rst);
+  arc_free(gate);
+  int same = n2 == nw;
+  for (int i = 0; same && i < nw; ++i) same = !strcmp(w2[i], words[i]);
+  const arc_at2_tag_out* t2 = to;
+  arc_at2_tag_out to2;
+  int *pc2 = NULL, *pw2 = NULL, L2 = L, nk = 0, have2 = 0;
+  const int *P = pc, *PW = pw;
+  if (!same) {   /* the trunk again on the rewritten words (same audio) */
+    L2 = arc_at2_tags_pieces(tg, (const char* const*)w2, n2, &pc2, &pw2, &nk);
+    if (arc_at2_tags_run(tg, m->pool, H, T, T, pc2, pw2, L2, 0, &to2)) {
+      arc_at2_words_free(w2, n2);
+      for (int k = 0; k < nm; ++k) arc_free(rst[k]);
+      arc_free(pc2);
+      arc_free(pw2);
+      return NULL;
+    }
+    have2 = 1;
+    t2 = &to2;
+    P = pc2;
+    PW = pw2;
+  }
+  int need[16] = {0};
+  for (int k = 0; k < nm; ++k) need[k] = 1;
+  arc_at2_hindi_input in = {.cls = t2->trunk, .words = t2->W ? t2->trunk + (size_t)(1 + t2->T) * t2->D : NULL,
+                            .n_words = t2->W, .pieces = P, .piece_word = PW, .n_pieces = L2,
+                            .audio = t2->T ? t2->trunk + t2->D : NULL, .n_audio = t2->T, .need = need};
+  int cap = 400;
+  int* ids = arc_malloc(sizeof(int) * (size_t)cap);
+  int n = ids ? arc_at2_hindi_translate_ids(m->hindi, &in, 0, ids, cap) : -1;
+  char* s = n >= 0 ? arc_at2_hindi_restore(m->hindi, ids, n < cap ? n : cap, (const char* const*)rst, nm) : NULL;
+  arc_free(ids);
+  if (have2) arc_at2_tag_out_free(&to2);
+  arc_free(pc2);
+  arc_free(pw2);
+  arc_at2_words_free(w2, n2);
+  for (int k = 0; k < nm; ++k) arc_free(rst[k]);
+  return s;
+}
+
 static arc_result* run(arc_at2* m, const float* H, int T, const wtime* ws, int nw, const char* text, float t0, float t1,
                        const arc_options* o) {
   double tw0 = arc_time_ms();
@@ -258,12 +329,7 @@ static arc_result* run(arc_at2* m, const float* H, int T, const wtime* ws, int n
     R->heads[0].D = to.D;
   }
   /* Hindi (arc_at2_set_hindi): the trunk's CLS / audio / word rows and the per-word pieces */
-  if (m->hindi && to.trunk && (to.W > 0 || to.T > 0)) {
-    arc_at2_hindi_input in = {.cls = to.trunk, .words = to.W ? to.trunk + (size_t)(1 + to.T) * to.D : NULL,
-                              .n_words = to.W, .pieces = pc, .piece_word = pw, .n_pieces = L,
-                              .audio = to.T ? to.trunk + to.D : NULL, .n_audio = to.T};
-    u->hindi = arc_at2_hindi_translate(m->hindi, &in, 0);
-  }
+  if (m->hindi && to.trunk && (to.W > 0 || to.T > 0)) u->hindi = hindi_final(m, H, T, words, nw, &to, &d, pc, pw, L);
   /* frame events (not "<none>") */
   if (want_events)
     for (int i = 0; i < d.n_spans; ++i) {

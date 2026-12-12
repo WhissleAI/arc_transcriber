@@ -13,7 +13,7 @@
 #include "arc.h"
 #include "arc_base.h"
 
-enum { H_BOS = 0, H_PAD = 1, H_EOS = 2, H_UNK = 3 };
+enum { H_BOS = 0, H_PAD = 1, H_EOS = 2, H_UNK = 3, H_MARKERS = 10 };
 #define H_NEG (-1e9f)
 
 typedef struct {
@@ -114,6 +114,7 @@ void arc_at2_hindi_config_default(arc_at2_hindi_config* c) {
   c->len_pen = 1.0f;
   c->no_repeat_ngram = 3;
   c->max_len = 160;
+  c->num_placeholders = 1;
 }
 
 #ifndef ARC_HAVE_ORT
@@ -130,6 +131,8 @@ void arc_at2_hindi_free(arc_at2_hindi* h) {}
 int arc_at2_hindi_translate_ids(arc_at2_hindi* h, const arc_at2_hindi_input* in, int beam, int* out, int cap) { return -1; }
 char* arc_at2_hindi_translate(arc_at2_hindi* h, const arc_at2_hindi_input* in, int beam) { return NULL; }
 char* arc_at2_hindi_decode(const arc_at2_hindi* h, const int* ids, int n) { return NULL; }
+int arc_at2_hindi_n_markers(const arc_at2_hindi* h) { return 0; }
+char* arc_at2_hindi_restore(const arc_at2_hindi* h, const int* ids, int n, const char* const* num_text, int n_num) { return NULL; }
 
 #else
 
@@ -141,6 +144,7 @@ struct arc_at2_hindi {
   arc_at2_hindi_config cfg;
   hvocab v;
   int layers, heads, head_dim, d_trunk, n_tok, vocab, pool, lang;
+  int* gid;   /* [vocab] placeholder marker group of each target id, -1 = none */
   OrtEnv* env;
   OrtSession *bridge, *step;
   OrtMemoryInfo* mi;
@@ -169,6 +173,7 @@ void arc_at2_hindi_free(arc_at2_hindi* h) {
     if (h->env) g_ort->ReleaseEnv(h->env);
   }
   hvocab_free(&h->v);
+  arc_free(h->gid);
   arc_free(h);
 }
 
@@ -216,6 +221,20 @@ arc_at2_hindi* arc_at2_hindi_create(const char* dir, const arc_at2_hindi_config*
     snprintf(h->err, sizeof h->err, "%.400s: %d pieces, config says %d", path, h->v.n, h->vocab);
     goto fail_msg;
   }
+  /* placeholder markers: each group's target pieces (the surface with and without the word-start mark) */
+  {
+    static const char* const MK[H_MARKERS][2] = {
+        {"\xE2\x96\x81$", "$"}, {"\xE2\x96\x81\xC2\xA3", "\xC2\xA3"}, {"\xE2\x96\x81\xE2\x82\xAC", "\xE2\x82\xAC"},
+        {"\xE2\x96\x81}", "}"}, {"\xE2\x96\x81^", "^"}, {"\xE2\x96\x81_", "_"}, {"\xE2\x96\x81*", "*"},
+        {"\xE2\x96\x81=", "="}, {"\xE2\x96\x81+", "+"}, {"\xE2\x96\x81==", "=="}};
+    h->gid = arc_malloc(sizeof(int) * (size_t)h->vocab);
+    if (!h->gid) goto fail_msg;
+    for (int i = 0; i < h->vocab; ++i) h->gid[i] = -1;
+    for (int g = 0; g < H_MARKERS; ++g)
+      for (int k = 0; k < 2; ++k)
+        for (int i = 0; i < h->vocab; ++i)
+          if (!strcmp(h->v.piece[i], MK[g][k])) h->gid[i] = g;
+  }
   HORT(g_ort->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "arc_at2_hindi", &h->env), "CreateEnv");
   HORT(g_ort->CreateSessionOptions(&so), "CreateSessionOptions");
   HORT(g_ort->SetIntraOpNumThreads(so, h->cfg.threads), "SetIntraOpNumThreads");
@@ -225,6 +244,11 @@ arc_at2_hindi* arc_at2_hindi_create(const char* dir, const arc_at2_hindi_config*
   snprintf(path, sizeof path, "%s/hindi_bridge.onnx", dir);
   HORT(g_ort->CreateSession(h->env, path, so, &h->bridge), path);
   snprintf(path, sizeof path, "%s/hindi_step%s.onnx", dir, sfx);
+  {   /* an int8-only folder (release bundles): the 8-bit step graph whatever cfg.int8 says */
+    FILE* f = fopen(path, "rb");
+    if (f) fclose(f);
+    else if (!h->cfg.int8) snprintf(path, sizeof path, "%s/hindi_step.int8.onnx", dir);
+  }
   HORT(g_ort->CreateSession(h->env, path, so, &h->step), path);
   HORT(g_ort->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &h->mi), "CreateCpuMemoryInfo");
   HORT(g_ort->GetAllocatorWithDefaultOptions(&h->alloc), "GetAllocatorWithDefaultOptions");
@@ -241,6 +265,75 @@ fail_msg:
 }
 
 char* arc_at2_hindi_decode(const arc_at2_hindi* h, const int* ids, int n) { return hvocab_decode(&h->v, ids, n); }
+
+int arc_at2_hindi_n_markers(const arc_at2_hindi* h) { return H_MARKERS; }
+
+/* placeholder restore: segments between markers decoded alone, markers replaced, joined with spaces;
+ * re.sub(r"\s+([।,.!?;:])", r"\1"); whitespace runs -> one space; trimmed */
+char* arc_at2_hindi_restore(const arc_at2_hindi* h, const int* ids, int n, const char* const* num_text, int n_num) {
+  int* seg = arc_malloc(sizeof(int) * (size_t)(n + 1));
+  if (!seg) return NULL;
+  if (n_num <= 0) {   /* no restore: the ids without markers, decoded at once */
+    int k = 0;
+    for (int i = 0; i < n; ++i)
+      if (ids[i] < 0 || ids[i] >= h->vocab || h->gid[ids[i]] < 0) seg[k++] = ids[i];
+    char* s = hvocab_decode(&h->v, seg, k);
+    arc_free(seg);
+    return s;
+  }
+  size_t cap = 64;
+  for (int i = 0; i < n; ++i)
+    if (ids[i] >= 0 && ids[i] < h->vocab) cap += strlen(h->v.piece[ids[i]]) + 2;
+  for (int k = 0; k < n_num; ++k) cap += (num_text[k] ? strlen(num_text[k]) : 0) * (size_t)(n + 1) + 2;
+  char* joined = arc_malloc(cap);
+  if (!joined) {
+    arc_free(seg);
+    return NULL;
+  }
+  size_t jl = 0;
+  joined[0] = 0;
+  int ns = 0;
+#define PUT(str)                               \
+  do {                                         \
+    const char* s_ = (str);                    \
+    if (s_ && *s_) {                           \
+      if (jl) joined[jl++] = ' ';              \
+      size_t l_ = strlen(s_);                  \
+      memcpy(joined + jl, s_, l_);             \
+      jl += l_;                                \
+      joined[jl] = 0;                          \
+    }                                          \
+  } while (0)
+  for (int i = 0; i <= n; ++i) {
+    int g = i < n && ids[i] >= 0 && ids[i] < h->vocab ? h->gid[ids[i]] : -1;
+    if (i == n || g >= 0) {
+      char* d = hvocab_decode(&h->v, seg, ns);
+      PUT(d);
+      free(d);
+      ns = 0;
+      if (i < n) PUT(g < n_num && g < 4 ? num_text[g] : "");
+    } else
+      seg[ns++] = ids[i];
+  }
+#undef PUT
+  arc_free(seg);
+  /* spaces before punctuation, whitespace runs, trim */
+  char* out = malloc(jl + 1);
+  size_t o = 0;
+  for (size_t i = 0; i < jl;) {
+    if (joined[i] == ' ' || joined[i] == '\t' || joined[i] == '\n') {
+      size_t j = i;
+      while (j < jl && (joined[j] == ' ' || joined[j] == '\t' || joined[j] == '\n')) j++;
+      int punct = j < jl && (strchr(",.!?;:", joined[j]) || !strncmp(joined + j, "\xE0\xA5\xA4", 3));
+      if (!punct && o && j < jl) out[o++] = ' ';
+      i = j;
+    } else
+      out[o++] = joined[i++];
+  }
+  out[o] = 0;
+  arc_free(joined);
+  return out;
+}
 
 static OrtValue* tensor_f32(arc_at2_hindi* h, float* data, const int64_t* shape, int nd) {
   size_t n = 1;
@@ -304,6 +397,13 @@ int arc_at2_hindi_translate_ids(arc_at2_hindi* h, const arc_at2_hindi_input* in,
   int *bi = arc_malloc(sizeof(int) * (size_t)K), *nxt = arc_malloc(sizeof(int) * (size_t)K);
   float* topv = arc_malloc(sizeof(float) * (size_t)K);
   int64_t* step_ids = arc_malloc(sizeof(int64_t) * (size_t)K);
+  /* placeholder constraints: rem[r][g] = times beam row r must still emit marker g */
+  const int G = in->need ? H_MARKERS : 0;
+  int* rem = G ? arc_calloc(sizeof(int) * (size_t)K * G) : NULL;
+  int* rem2 = G ? arc_calloc(sizeof(int) * (size_t)K * G) : NULL;
+  if (G)
+    for (int r = 0; r < K; ++r)
+      for (int g = 0; g < G; ++g) rem[r * G + g] = in->need[g] > 0 ? in->need[g] : 0;
   float* tmp = NULL;
   OrtValue *bin[6] = {0}, *bout[3] = {0}, *sk = NULL, *sv = NULL, *sout[3] = {0}, *vid = NULL, *vt = NULL;
   if (!cls || !words || !audio || !pieces || !pw || !am || !ids || !score || !lp || (K > 1 && !cand) || !done ||
@@ -385,6 +485,13 @@ int arc_at2_hindi_translate_ids(arc_at2_hindi* h, const arc_at2_hindi_input* in,
       float* l = lp + (size_t)r * V;
       l[H_PAD] = H_NEG;
       l[H_BOS] = H_NEG;
+      if (G) {   /* a marker only where still needed; no end while one is missing */
+        int missing = 0;
+        for (int g = 0; g < G; ++g) missing |= rem[r * G + g] > 0;
+        for (int v = 0; v < V; ++v)
+          if (h->gid[v] >= 0 && rem[r * G + h->gid[v]] <= 0) l[v] = H_NEG;
+        if (missing) l[H_EOS] = H_NEG;
+      }
       if (t + 1 >= lim && !done[r]) {
         for (int v = 0; v < V; ++v) l[v] = H_NEG;
         l[H_EOS] = 0.0f;
@@ -434,6 +541,10 @@ int arc_at2_hindi_translate_ids(arc_at2_hindi* h, const arc_at2_hindi_input* in,
       }
       memcpy(ids, ids2, sizeof(int) * (size_t)K * (max_len + 2));
       memcpy(done, done2, (size_t)K);
+      if (G) {
+        for (int r = 0; r < K; ++r) memcpy(rem2 + r * G, rem + bi[r] * G, sizeof(int) * (size_t)G);
+        memcpy(rem, rem2, sizeof(int) * (size_t)K * G);
+      }
       memcpy(out_len, len2, sizeof(int) * (size_t)K);
       if (reorder) {   /* gather the past along the beam axis: [nL, K, H, P, dh] */
         int P = t + 1;
@@ -454,6 +565,9 @@ int arc_at2_hindi_translate_ids(arc_at2_hindi* h, const arc_at2_hindi_input* in,
         }
       }
     }
+    if (G)
+      for (int r = 0; r < K; ++r)
+        if (!done[r] && h->gid[nxt[r]] >= 0 && rem[r * G + h->gid[nxt[r]]] > 0) rem[r * G + h->gid[nxt[r]]]--;
     int all = 1;
     for (int r = 0; r < K; ++r) {
       out_len[r] += !done[r];
@@ -513,6 +627,8 @@ done_:
   arc_free(topv);
   arc_free(step_ids);
   arc_free(tmp);
+  arc_free(rem);
+  arc_free(rem2);
   return ret;
 }
 
