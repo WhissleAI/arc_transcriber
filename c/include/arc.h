@@ -611,7 +611,7 @@ typedef struct arc_at2_hindi arc_at2_hindi;
 typedef struct {
   int beam;              /* 1 greedy, else beam search width (default 4) */
   int threads;           /* ONNX Runtime intra-op threads (default 4) */
-  int int8;              /* 1: hindi_step.int8.onnx; 2: also hindi_bridge.int8.onnx; 0: fp32 (default) */
+  int int8;              /* 1: hindi_step.int8.onnx (8-bit weights); 0: fp32 (default) */
   float len_pen;         /* beam: score / length^len_pen (default 1) */
   int no_repeat_ngram;   /* never repeat an emitted n-gram (default 3; 0 off) */
   int max_len;           /* target tokens at most (default 160; also 3 x max(words, 4) + 10) */

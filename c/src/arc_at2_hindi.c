@@ -222,7 +222,7 @@ arc_at2_hindi* arc_at2_hindi_create(const char* dir, const arc_at2_hindi_config*
   HORT(g_ort->SetInterOpNumThreads(so, 1), "SetInterOpNumThreads");
   HORT(g_ort->SetSessionGraphOptimizationLevel(so, ORT_ENABLE_ALL), "SetSessionGraphOptimizationLevel");
   const char* sfx = h->cfg.int8 ? ".int8" : "";
-  snprintf(path, sizeof path, "%s/hindi_bridge%s.onnx", dir, h->cfg.int8 == 2 ? ".int8" : "");
+  snprintf(path, sizeof path, "%s/hindi_bridge.onnx", dir);
   HORT(g_ort->CreateSession(h->env, path, so, &h->bridge), path);
   snprintf(path, sizeof path, "%s/hindi_step%s.onnx", dir, sfx);
   HORT(g_ort->CreateSession(h->env, path, so, &h->step), path);

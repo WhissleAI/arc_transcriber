@@ -146,8 +146,7 @@ hindi/
   hindi_step.onnx          ids [N,1] i64, t [1] i64, self_k, self_v [12,N,16,P,64] (P = 0 at the first step),
                            mem_k, mem_v, mem_bias (batch 1, broadcast over the N beams)
                            -> logp [N,10948] (log-softmax), self_k_out, self_v_out [12,N,16,P+1,64]
-  hindi_step.int8.onnx     dynamic int8 (per-channel MatMul weights)
-  hindi_bridge.int8.onnx   likewise (optional: int8 = 2)
+  hindi_step.int8.onnx     the step with 8-bit weights (weight-only MatMulNBits, blocks of 32)
   hindi_vocab.json         pruned target id -> NLLB-200 piece (10,948), special ids, the NLLB id of each
   hindi_config.json        dims, special ids (BOS 0, PAD 1, EOS 2, UNK 3, hin_Deva 4), decoding defaults
 ```

@@ -2,7 +2,7 @@
 """Arc Transcriber v2 Hindi head on ONNX Runtime: the generation loop libarc's C mirrors (greedy, beam with length
 penalty, no-repeat n-gram), the pruned-vocab detokeniser, and a parity check against reference dumps.
 
-  python at2_hindi_ort.py --model <model>/hindi --ref <dump dir> [--int8] [--threads 4] [--beams 1,4] [--keys text_test]
+  python at2_hindi_ort.py --model <model>/hindi --ref <dump dir> [--int8 1] [--threads 4] [--beams 1,4] [--keys text_test]
 
 A reference dump is <key>.npz with cls [512], words [W,512] (absent: no words), audio [T,512] (absent: text path),
 pieces [L], piece_word [L], n_words, greedy / beam4 (target ids, no EOS) plus index_*.jsonl (key, greedy, beam4 text, ref).
@@ -46,9 +46,9 @@ class HindiORT:
         self.cfg = json.load(open(f"{model_dir}/hindi_config.json"))
         self.vocab = Vocab(f"{model_dir}/hindi_vocab.json")
         so = ort.SessionOptions(); so.intra_op_num_threads = threads; so.inter_op_num_threads = 1
-        sfx = ".int8" if int8 else ""
-        self.bridge = ort.InferenceSession(f"{model_dir}/hindi_bridge{sfx}.onnx", so, providers=["CPUExecutionProvider"])
-        self.step = ort.InferenceSession(f"{model_dir}/hindi_step{sfx}.onnx", so, providers=["CPUExecutionProvider"])
+        self.bridge = ort.InferenceSession(f"{model_dir}/hindi_bridge.onnx", so, providers=["CPUExecutionProvider"])
+        self.step = ort.InferenceSession(f"{model_dir}/hindi_step{'.int8' if int8 else ''}.onnx", so,
+                                         providers=["CPUExecutionProvider"])
 
     def memory(self, inp):
         return self.bridge.run(None, inp)
@@ -116,7 +116,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
     ap.add_argument("--ref", required=True)
-    ap.add_argument("--int8", action="store_true")
+    ap.add_argument("--int8", type=int, default=0, help="1: the 8-bit decoder step")
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--beams", default="1,4")
     ap.add_argument("--keys", default="", help="key prefix filter")

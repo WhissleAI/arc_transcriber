@@ -1,5 +1,5 @@
 /* The Hindi head (arc_at2_hindi_*) vs PyTorch on reference fixtures (c/tools/dump_at2_hindi.py):
- *   build/nft2/test_at2_hindi <model>/hindi <fixture dir> [--int8 1|2] [--threads 4] [--beams 1,4] [--max N]
+ *   build/nft2/test_at2_hindi <model>/hindi <fixture dir> [--int8 1] [--threads 4] [--beams 1,4] [--max N]
  * fp32: every row's greedy and beam-4 ids and text must equal PyTorch's (exit 1 otherwise); int8: reported only.
  * Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see LICENSE. */
 #include <stdio.h>
@@ -29,7 +29,7 @@ static int* ints(const arc_json* a, int* n) {
 
 int main(int argc, char** argv) {
   if (argc < 3) {
-    fprintf(stderr, "usage: %s <model>/hindi <fixture dir> [--int8 1|2] [--threads N] [--beams 1,4] [--max N]\n", argv[0]);
+    fprintf(stderr, "usage: %s <model>/hindi <fixture dir> [--int8 1] [--threads N] [--beams 1,4] [--max N]\n", argv[0]);
     return 2;
   }
   arc_at2_hindi_config c;

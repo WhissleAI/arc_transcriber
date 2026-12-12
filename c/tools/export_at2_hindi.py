@@ -8,8 +8,7 @@ Writes into --out:
                              audio_mask [1,T] bool -> mem_k, mem_v [12,1,16,M,64], mem_bias [1,M]   (M = L + 1 + ceil(T/4))
   hindi_step.onnx            ids [N,1] i64, t [1] i64, self_k, self_v [12,N,16,P,64], mem_k, mem_v, mem_bias
                              -> logp [N,10948] (log-softmax), self_k_out, self_v_out [12,N,16,P+1,64]
-  hindi_step.int8.onnx       the same, weights int8 (dynamic quantisation of the MatMuls, per channel), with --int8
-  hindi_bridge.int8.onnx     likewise
+  hindi_step.int8.onnx       the same with 8-bit weights (weight-only, blocks of 32), with --int8
   hindi_vocab.json           pruned target id -> NLLB piece, special flags (decode: pieces joined, U+2581 = space)
   hindi_config.json          dims, special ids, decoding defaults
 
@@ -84,10 +83,15 @@ def main():
                                         "mem_k": {1: "B", 3: "M"}, "mem_v": {1: "B", 3: "M"}, "mem_bias": {0: "B", 1: "M"},
                                         "logp": {0: "N"}, "self_k_out": {1: "N", 3: "P1"}, "self_v_out": {1: "N", 3: "P1"}})
     if A.int8:
-        from onnxruntime.quantization import QuantType, quantize_dynamic
-        for g in ("hindi_step", "hindi_bridge"):
-            quantize_dynamic(f"{A.out}/{g}.onnx", f"{A.out}/{g}.int8.onnx", weight_type=QuantType.QInt8,
-                             op_types_to_quantize=["MatMul"], per_channel=True)
+        # weight-only 8-bit (MatMulNBits, symmetric, blocks of 32, int8 compute): chrF++ as fp32 on the test set, 2.5x
+        # faster. Dynamic int8 (activations quantised per tensor) lost 2.5-4 chrF++ and is not used.
+        import onnx
+        from onnxruntime.quantization.matmul_nbits_quantizer import DefaultWeightOnlyQuantConfig, MatMulNBitsQuantizer
+        qc = DefaultWeightOnlyQuantConfig(block_size=32, is_symmetric=True, bits=8, accuracy_level=4)
+        q = MatMulNBitsQuantizer(onnx.load(f"{A.out}/hindi_step.onnx"), block_size=32, is_symmetric=True, accuracy_level=4,
+                                 algo_config=qc)
+        q.process()
+        onnx.save(q.model.model, f"{A.out}/hindi_step.int8.onnx")
     sha = hashlib.sha256(open(A.ckpt, "rb").read()).hexdigest()
     json.dump(dict(kind="arc_transcriber_v2_hindi", ckpt_sha256=sha, vocab_sha=cfg.get("vocab_sha"),
                    d_trunk=dt, d=dc["d"], layers=nL, heads=H, head_dim=dh, vocab=V, n_tok=cfg["n_tok"],

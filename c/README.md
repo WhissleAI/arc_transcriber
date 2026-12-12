@@ -138,6 +138,14 @@ c/build/nft2/test_at2_hindi model/hindi <fixtures>      # fixtures: c/tools/dump
 
 Model folder and graph I/O: [docs/at2_contract.md](docs/at2_contract.md#the-hindi-part-at2-c-hindi).
 
+| | fp32 | int8 (8-bit weights) |
+|---|---|---|
+| `hindi_bridge.onnx` + `hindi_step.onnx` | 317 + 796 MB | 317 + 258 MB |
+| CPU per sentence, 4 threads, greedy / beam 4 (x86, 50 test sentences) | 1.8 / 2.2 s | 0.7 / 1.3 s |
+| chrF++ on the 150-sentence test set, greedy / beam 4 (PyTorch: 54.31 / 54.59) | 54.31 / 54.59 | 54.59 / 54.82 |
+
+fp32 output is identical to PyTorch (ids and text) on 240 reference rows, greedy and beam 4.
+
 ## Speed and memory
 
 | | Arc Mini (Apple M3 Pro, 4 threads) |
