@@ -129,8 +129,8 @@ int main(int argc, char** argv) {
   char* sl = strrchr(root, '/');
   if (sl) *sl = 0;
   else snprintf(root, sizeof root, ".");
-  int n_clip = 0, n_same = 0, n_text_same = 0;
-  long e_c = 0, e_t = 0, nw = 0;
+  int n_clip = 0, n_same = 0, n_text_same = 0, n_off_same = 0, n_taudio = 0;
+  long e_c = 0, e_t = 0, e_o = 0, nw = 0;
   double audio_s = 0, run_s = 0, worst_mel = 0, worst_h = 0, worst_cos = 1;
   for (char* line = man; line && *line;) {
     char* e = strchr(line, '\n');
@@ -180,9 +180,14 @@ int main(int argc, char** argv) {
         return 1;
       }
       const char* rtext = arc_json_str(arc_json_get(rr, "text"), "");
-      long e_dummy = 0, n_dummy = 0;
+      long n_dummy = 0;
       wer_add(gold, rtext, &e_t, &n_dummy);
-      (void)e_dummy;
+      /* the full-sequence (offline) pass's transcript: the streamed one should lose no words against it */
+      const char* otext = arc_json_str(arc_json_get(rr, "text_offline"), NULL);
+      int osame = otext && !strcmp(otext, h->text);
+      if (otext) wer_add(gold, otext, &e_o, &n_dummy);
+      n_off_same += osame;
+      n_taudio += (int)arc_json_num(arc_json_get(rr, "T_audio"), -1) == h->T_audio;
       const arc_json* ids = arc_json_get(rr, "ids");
       int same = 1, k = 0;
       for (; arc_json_at(ids, k); ++k)
@@ -210,9 +215,11 @@ int main(int argc, char** argv) {
       if (mm > worst_mel) worst_mel = mm;
       if (hm > worst_h) worst_h = hm;
       if (hc < worst_cos && hm >= 0) worst_cos = hc;
-      printf("%s F=%d/%d T=%d/%d mel_maxabs=%.2e H_maxabs=%.2e H_cos=%.7f pieces=%s text=%s rtfx=%.2f\n", uid, h->n_mel, rF,
-             h->T, rT, mm, hm, hc, same ? "same" : "DIFF", tsame ? "same" : "DIFF", (n / 16000.0) / dt);
+      printf("%s F=%d/%d T=%d/%d T_audio=%d mel_maxabs=%.2e H_maxabs=%.2e H_cos=%.7f pieces=%s text=%s offline=%s rtfx=%.2f\n",
+             uid, h->n_mel, rF, h->T, rT, h->T_audio, mm, hm, hc, same ? "same" : "DIFF", tsame ? "same" : "DIFF",
+             osame ? "same" : "DIFF", (n / 16000.0) / dt);
       if (!tsame) printf("   torch: %s\n   libarc: %s\n", rtext, h->text);
+      if (otext && !osame) printf("   offline: %s\n   libarc:  %s\n", otext, h->text);
       arc_json_free(rr);
     }
     arc_at2_hyp_free(h);
@@ -224,9 +231,10 @@ int main(int argc, char** argv) {
          "\"wer_libarc\": %.4f",
          argv[2], n_clip, audio_s, threads, t_load, audio_s / run_s, nw ? (double)e_c / nw : 0.0);
   if (!wer_only)
-    printf(", \"wer_torch\": %.4f, \"pieces_same\": %d, \"text_same\": %d, \"mel_maxabs\": %.3e, \"H_maxabs\": %.3e, "
-           "\"H_cos_min\": %.7f",
-           nw ? (double)e_t / nw : 0.0, n_same, n_text_same, worst_mel, worst_h, worst_cos);
+    printf(", \"wer_torch\": %.4f, \"wer_offline\": %.4f, \"pieces_same\": %d, \"text_same\": %d, \"text_same_as_offline\": %d, "
+           "\"T_audio_same\": %d, \"mel_maxabs\": %.3e, \"H_maxabs\": %.3e, \"H_cos_min\": %.7f",
+           nw ? (double)e_t / nw : 0.0, nw ? (double)e_o / nw : 0.0, n_same, n_text_same, n_off_same, n_taudio, worst_mel,
+           worst_h, worst_cos);
   printf("}\n");
   arc_at2_asr_destroy(a);
   arc_free(refs);

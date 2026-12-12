@@ -108,6 +108,20 @@ arc_nft2_destroy(m);
 Streams (`arc_nft2_stream_*`) add live events, echo cancelling and Arc Tagger output; see
 [docs/LIBARC.md](../docs/LIBARC.md#arc-transcriber-space-reference) and [`examples/nft2_app.c`](examples/nft2_app.c).
 
+## Arc Transcriber v2 ASR (in progress, `at2-c`)
+
+The v2 recogniser (cache-aware streaming FastConformer RNNT, 24 layers, d 1024, 128 mels; lookahead `[70,1]` = 160 ms
+or `[70,6]` = 560 ms) runs on the same ONNX Runtime backend as nft2, with libarc's own log-mel, chunk loop and greedy
+RNNT (`src/arc_at2_asr.*`). What it hands the tag and Hindi parts: [docs/at2_contract.md](docs/at2_contract.md).
+
+```bash
+python tools/export_at2_asr.py --nemo final_asr.nemo --out models/at2/asr          # 4 graphs, one encoder.weights
+python tools/quantize_at2_asr.py --src models/at2/asr --dst models/at2/asr_int8    # optional int8 encoder
+python tools/dump_at2_asr.py --nemo final_asr.nemo --manifest set.jsonl --att 70,1 --out ref_70_1   # PyTorch reference
+python tools/compare_at2_asr.py models/at2/asr ref_70_1 --att 70,1                 # onnxruntime vs PyTorch
+make ARC_ORT=/path/to/onnxruntime && build/nft2/test_at2_asr models/at2/asr 70,1 set.jsonl ref_70_1   # libarc vs PyTorch
+```
+
 ## Speed and memory
 
 | | Arc Mini (Apple M3 Pro, 4 threads) |

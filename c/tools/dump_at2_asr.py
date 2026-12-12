@@ -10,7 +10,10 @@ pad_and_drop_preencoded=False (re-implemented in chunks() below: that module nee
 
   asr_ref.jsonl   per clip: uid, text (NeMo's), ids, frames, logp, words (text, p0, p1, start, end), chunks (mel frames
                   in, encoder frames out, per chunk), T, F
-  <uid>.npz       mel [F, n_mels] (the stream's front end), H [T, d] (streamed encoder output, chunks concatenated),
+  The clip gets tail_pad_s (0.5 s) of silence before streaming, as libarc does (no lost last words); the streamed
+  mel is the preprocessor's n // hop valid frames.
+  <uid>.npz       mel [F, n_mels] (the stream's front end), H [T, d] (streamed encoder output, chunks concatenated;
+                  T includes the padding's frames, T_audio = the offline pass's length covers the clip),
                   H_offline [T', d] (one full-sequence encoder pass with the same attention context, as the PyTorch
                   evaluation feeds the tag layer), ids, frames, logp
 
@@ -94,6 +97,9 @@ def main():
     ap.add_argument("--nemo", required=True); ap.add_argument("--manifest", required=True); ap.add_argument("--out", required=True)
     ap.add_argument("--att", default="70,1"); ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--no_offline", action="store_true")
+    ap.add_argument("--offline_only", action="store_true", help="only the full-sequence pass and its greedy transcript")
+    ap.add_argument("--tail_pad_s", type=float, default=0.5, help="silence appended before streaming, so the last words' "
+                    "frames are encoded with their lookahead and the last (dropped) short chunk holds only silence")
     a = ap.parse_args()
     torch.set_num_threads(a.threads)
     import soundfile as sf
@@ -133,16 +139,19 @@ def main():
         w = w.mean(1)
         assert sr == 16000, r["wav"]
         rec.update(H=[], chunks=[])
+        wp = np.concatenate([w, np.zeros(int(round(a.tail_pad_s * 16000)), np.float32)])
         with torch.inference_mode():
-            M, ml = m.preprocessor(input_signal=torch.from_numpy(w).unsqueeze(0), length=torch.tensor([len(w)]))
-        # kept whole, as CacheAwareStreamingAudioBuffer does: n // hop + 1 STFT frames, those from ml = n // hop on
-        # masked to the pad value 0 by the preprocessor (one frame), all fed to the stream
+            M0, ml0 = m.preprocessor(input_signal=torch.from_numpy(w).unsqueeze(0), length=torch.tensor([len(w)]))
+            M, ml = m.preprocessor(input_signal=torch.from_numpy(wp).unsqueeze(0), length=torch.tensor([len(wp)]))
+        # streamed: the preprocessor's valid frames only (n // hop; not the extra masked frame
+        # CacheAwareStreamingAudioBuffer would also feed)
+        M = M[:, :, :int(ml[0])]
         mel = M[0].T.clone()                                 # [F, n_mels]
         clc, clt, clcl = m.encoder.get_initial_cache_state(batch_size=1)
         prev_h = prev_out = None
         texts = [""]
         with torch.inference_mode():
-            for s, (chunk, clen, last) in enumerate(chunks(M, sc, sampling)):
+            for s, (chunk, clen, last) in enumerate([] if a.offline_only else chunks(M, sc, sampling)):
                 prev_out, texts, clc, clt, clcl, prev_h = m.conformer_stream_step(
                     processed_signal=chunk, processed_signal_length=clen, cache_last_channel=clc, cache_last_time=clt,
                     cache_last_channel_len=clcl, keep_all_outputs=last, previous_hypotheses=prev_h,
@@ -152,22 +161,27 @@ def main():
             nemo_ids = [int(x) for x in prev_h[0].y_sequence] if prev_h and prev_h[0] is not None else []
             H = torch.cat(rec["H"], 0) if rec["H"] else torch.zeros(0, m.encoder.d_model)
             ids, frames, logp = greedy(m, H, max_sym)
-            Hoff = None
-            if not a.no_offline:
-                Ho, ol = m.encoder(audio_signal=M, length=ml)   # the evaluation's offline pass: length n // hop
-                Hoff = Ho[0, :, :int(ol[0])].T.numpy()
-        same = ids == nemo_ids
+            Hoff, off = None, None
+            if not a.no_offline:                             # the evaluation's offline pass: unpadded, length n // hop
+                Ho, ol = m.encoder(audio_signal=M0, length=ml0)
+                Ho = Ho[0, :, :int(ol[0])].T.contiguous()
+                Hoff = Ho.numpy()
+                oi, of, _ = greedy(m, Ho, max_sym)
+                off = dict(text=" ".join(x["text"] for x in words_of(m, oi, of)), ids=oi, frames=of)
+        same = ids == nemo_ids or a.offline_only
         n_bad += not same
         ws = words_of(m, ids, frames)
-        if " ".join(x["text"] for x in ws) != text.strip():
+        if not a.offline_only and " ".join(x["text"] for x in ws) != text.strip():
             print("WARN word join differs", r["uid"], flush=True)
         out = dict(uid=r["uid"], att=att, text=text, ref=r.get("ref", ""), ids=ids, frames=frames, logp=[round(x, 5) for x in logp],
-                   words=ws, chunks=rec["chunks"], T=int(H.shape[0]), F=int(mel.shape[0]), greedy_matches_nemo=same)
+                   words=ws, chunks=rec["chunks"], T=int(H.shape[0]), F=int(mel.shape[0]), greedy_matches_nemo=same,
+                   n_samples=len(w), tail_pad_s=a.tail_pad_s, T_audio=None if Hoff is None else int(Hoff.shape[0]),
+                   text_offline=None if off is None else off["text"], ids_offline=None if off is None else off["ids"])
         fo.write(json.dumps(out, ensure_ascii=False) + "\n"); fo.flush()
-        z = dict(mel=mel.numpy().astype(np.float32), H=H.numpy().astype(np.float32), ids=np.asarray(ids, np.int32),
+        z = dict(mel=np.ascontiguousarray(mel.numpy(), np.float32), H=np.ascontiguousarray(H.numpy(), np.float32), ids=np.asarray(ids, np.int32),
                  frames=np.asarray(frames, np.int32), logp=np.asarray(logp, np.float32))
         if Hoff is not None:
-            z["H_offline"] = Hoff.astype(np.float32)
+            z["H_offline"] = np.ascontiguousarray(Hoff, np.float32)
         np.savez(os.path.join(a.out, r["uid"] + ".npz"), **z)
         print(r["uid"], "T", H.shape[0], "chunks", len(rec["chunks"]), "greedy==nemo" if same else "GREEDY DIFFERS", text[:60], flush=True)
     fo.close()

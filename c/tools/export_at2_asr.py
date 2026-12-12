@@ -187,6 +187,7 @@ def main():
         pred_hidden=H, pred_rnn_layers=L, joint_hidden=J, vocab_size=int(tok.vocab_size), blank_id=int(tok.vocab_size),
         max_symbols_per_frame=int(m.cfg.decoding.greedy.get("max_symbols", 10) or 10),
         lookaheads=looks, default_lookahead=a.default_att,
+        tail_pad_s=0.5,   # silence appended to each utterance before streaming: keeps the last words (see arc_at2_asr.c)
         # the nft2 keys of the default lookahead, so an nft2-style reader works unchanged
         att_context_size=dflt["att_context_size"], chunk_size_frames=dflt["chunk_size_frames"],
         shift_size_frames=[dflt["first_chunk_frames"], dflt["shift_size_frames"]], pre_encode_cache_size=[0, dflt["pre_encode_cache_size"]],
@@ -194,7 +195,8 @@ def main():
         first_chunk_graph=dflt["first_chunk_graph"], first_chunk_frames=dflt["first_chunk_frames"], first_pre_encode_cache=0,
         streaming_note="chunk 0: encoder_first_<L>.onnx on the first chunk_size_frames[0] mel frames (no pre-encode cache); then "
                        "encoder_<L>.onnx on [last pre_encode_cache_size mel frames already fed | shift_size_frames new]; layer caches "
-                       "carry over; a final chunk shorter than sampling_frames[1] is dropped (NeMo CacheAwareStreamingAudioBuffer).",
+                       "carry over; a final chunk shorter than sampling_frames[1] is dropped (NeMo CacheAwareStreamingAudioBuffer), so "
+                       "tail_pad_s of silence goes after each utterance; streamed mel = the n // hop valid frames.",
         sizes=sizes,
     )
     json.dump(cfg, open(f"{a.out}/config.json", "w"), indent=1)

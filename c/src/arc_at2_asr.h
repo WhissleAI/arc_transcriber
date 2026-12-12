@@ -17,7 +17,10 @@ typedef struct {
 
 typedef struct {
   int T, d_model;    /* encoder frames (80 ms each) and their width */
-  float* H;          /* [T, d_model], time-major: the streamed final encoder output (the tag layer's enc) */
+  float* H;          /* [T, d_model], time-major: the streamed final encoder output (the tag layer's enc); T includes
+                        the frames of the tail padding (config tail_pad_s) */
+  int T_audio;       /* the frames covering the clip: the full-sequence encoder length; H[:T_audio] is the tag input */
+  float duration;    /* seconds of input audio (word times are clamped to it) */
   int n_mel, n_mels;
   float* mel;        /* [n_mel, n_mels]: the log-mel frames the encoder saw */
   int n_tok;
@@ -37,8 +40,8 @@ arc_at2_asr* arc_at2_asr_create(const char* dir, const char* lookahead, int thre
 void arc_at2_asr_destroy(arc_at2_asr* a);
 
 /* One utterance: 16 kHz mono float PCM -> the hypothesis (arc_at2_hyp_free it). NULL + arc_geterr() on failure.
- * The audio is fed chunk by chunk exactly as a live stream would be (first chunk, then pre-encode cache + new frames,
- * layer caches carried over); the front end runs over the whole clip first (centred STFT). */
+ * The audio, plus tail_pad_s of silence, is fed chunk by chunk exactly as a live stream would be (first chunk, then
+ * pre-encode cache + new frames, layer caches carried over); the front end runs over the whole clip first. */
 arc_at2_hyp* arc_at2_asr_run(arc_at2_asr* a, const float* pcm, size_t n);
 void arc_at2_hyp_free(arc_at2_hyp* h);
 

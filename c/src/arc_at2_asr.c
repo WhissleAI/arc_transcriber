@@ -25,6 +25,7 @@ struct arc_at2_asr {
   int sampling[2];          /* a chunk with fewer mel frames than this is not fed (NeMo's sampling_frames) */
   int first_pre;            /* pre-encode cache frames of chunk 0 (0) */
   float preemph, guard;
+  float tail_pad_s;         /* silence appended to each utterance before streaming (config tail_pad_s, 0.5) */
   float window[NFFT];       /* the 400-sample window centred in 512 */
   float* fb;                /* [n_mels, 257] */
   arc_fft* fft;
@@ -104,6 +105,7 @@ arc_at2_asr* arc_at2_asr_create(const char* dir, const char* lookahead, int thre
   a->sampling[1] = (int)arc_json_num(arc_json_at(sfr, 1), 8);
   a->preemph = (float)num(oc, "preemph", 0.97);
   a->guard = (float)num(oc, "log_zero_guard_value", 5.960464477539063e-08);
+  a->tail_pad_s = (float)num(oc, "tail_pad_s", 0.5);
   const char* la = lookahead ? lookahead : arc_json_str(arc_json_get(oc, "default_lookahead"), "70,1");
   const arc_json* lk = arc_json_get(arc_json_get(oc, "lookaheads"), la);
   if (!lk) {
@@ -153,14 +155,13 @@ void arc_at2_asr_geometry(const arc_at2_asr* a, int* first, int* shift, int* pre
 }
 
 /* NeMo AudioToMelSpectrogramPreprocessor (normalize NA, no dither): pre-emphasis, centred |STFT|^2 with zero padding
- * (n_fft 512, hop 160, window 400), log(fb @ p + guard). n // 160 + 1 frames, the frames from n // 160 on (the last
- * one) masked to 0 as the preprocessor does past its length, and all of them streamed, as NeMo's
- * CacheAwareStreamingAudioBuffer does. M [nf, n_mels] */
+ * (n_fft 512, hop 160, window 400), log(fb @ p + guard); its valid length, n // 160 frames (the STFT's extra last
+ * frame is masked by the preprocessor and not streamed). M [nf, n_mels] */
 static float* log_mel(const arc_at2_asr* a, const float* y, int n, int* nf) {
-  int F = n / HOP + 1, nm = a->d.n_mels;
+  int F = n / HOP, nm = a->d.n_mels;
   *nf = F;
   float* x = arc_calloc(sizeof(float) * (size_t)(n + NFFT));
-  float* M = arc_malloc(sizeof(float) * (size_t)F * nm);
+  float* M = arc_malloc(sizeof(float) * (size_t)(F > 0 ? F : 1) * nm);
   if (!x || !M) {
     arc_free(x);
     arc_free(M);
@@ -171,8 +172,7 @@ static float* log_mel(const arc_at2_asr* a, const float* y, int n, int* nf) {
   for (int i = 1; i < n; ++i) xp[i] = y[i] - a->preemph * y[i - 1];
   float fr[NFFT], p[NFFT / 2 + 1];
   double spec[NFFT + 2], work[2 * NFFT + 4];
-  memset(M + (size_t)(F - 1) * nm, 0, sizeof(float) * (size_t)nm);
-  for (int t = 0; t < F - 1; ++t) {
+  for (int t = 0; t < F; ++t) {
     const float* s = x + (size_t)t * HOP;
     for (int k = 0; k < NFFT; ++k) fr[k] = s[k] * a->window[k];
     arc_rfft(a->fft, fr, spec, work);
@@ -295,6 +295,8 @@ static int words(arc_at2_asr* a, arc_at2_hyp* h) {
         w->p1 = i;
         w->start = (float)(h->frames[start] * 0.08);
         w->end = (float)((h->frames[i - 1] + 1) * 0.08);
+        if (w->end > h->duration) w->end = h->duration;      /* emitted in the tail padding */
+        if (w->start > w->end) w->start = w->end;
       }
       start = -1;
       bl = 0;
@@ -326,9 +328,23 @@ arc_at2_hyp* arc_at2_asr_run(arc_at2_asr* a, const float* pcm, size_t n) {
   if (!h) return NULL;
   h->d_model = D;
   h->n_mels = nm;
+  /* the clip + tail_pad_s of silence: the last words' frames get their lookahead, and the short final chunk NeMo's
+   * stream drops holds only silence (without it the stream loses its last word or two) */
+  size_t np = n + (size_t)(a->tail_pad_s * 16000 + 0.5);
+  float* y = arc_calloc(sizeof(float) * (np ? np : 1));
+  if (!y) goto fail;
+  memcpy(y, pcm, sizeof(float) * n);
   int F = 0;
-  float* M = log_mel(a, pcm, (int)n, &F);
+  float* M = log_mel(a, y, (int)np, &F);
+  arc_free(y);
   if (!M) goto fail;
+  /* the frames covering the clip: the full-sequence encoder length of n // 160 mel frames (3 x (L // 2 + 1)) */
+  {
+    int L = (int)(n / HOP);
+    for (int k = 0; k < 3; ++k) L = L / 2 + 1;
+    h->T_audio = L;
+    h->duration = (float)n / 16000.0f;
+  }
   h->mel = M;
   h->n_mel = F;
   /* encoder frames out: at most one per 8 mel frames per chunk, plus slack */
