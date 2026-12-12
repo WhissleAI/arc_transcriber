@@ -1,5 +1,7 @@
 // Arc Transcriber v2 live demo: mic (AudioWorklet -> 16 kHz PCM16) or a sample WAV -> WS /v1/realtime -> words,
 // tags, linked names, utterance heads and Hindi. Served by arc-serve (--static deploy/demo --samples examples).
+// Live tags arrive already steadied by the server's display policy (calibrated thresholds, hysteresis, words locked
+// behind the live edge, chips held until the utterance has a few words); ?raw=1 on the page URL shows the raw read-outs.
 'use strict';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -38,7 +40,8 @@ function renderWords(words, tags, nameRecs) {
     for (let i = a; i <= Math.min(b, n - 1); i++) if (covered[i]) free = false;
     if (!free) continue;
     for (let i = a; i <= Math.min(b, n - 1); i++) covered[i] = true;
-    open[a] = { end: Math.min(b, n - 1), tag: t.tag, tent: t.stable === false };
+    const p = words[a] && words[a].tag_p != null ? words[a].tag_p : null;   // calibrated probability of the tag
+    open[a] = { end: Math.min(b, n - 1), tag: t.tag, tent: t.stable === false, p };
   }
   // names by time overlap: the word range of each record
   const nameAt = new Array(n).fill(null);
@@ -57,7 +60,7 @@ function renderWords(words, tags, nameRecs) {
       const nm = nameAt[i];
       const inner = words.slice(i, sp.end + 1).map((w) => esc(w.word)).join(' ');
       const linked = nm && nm.rec.entity;
-      html += `<span class="t ${tagClass(sp.tag)}${linked ? ' lnk' : ''}${sp.tent ? ' tent' : ''}" title="${esc(sp.tag)}${sp.tent ? ' (tentative)' : ''}">${inner}<small>${esc(short(sp.tag))}</small></span>`;
+      html += `<span class="t ${tagClass(sp.tag)}${linked ? ' lnk' : ''}${sp.tent ? ' tent' : ''}" title="${esc(sp.tag)}${sp.p != null ? ' p=' + (+sp.p).toFixed(2) : ''}${sp.tent ? ' (tentative)' : ''}">${inner}<small>${esc(short(sp.tag))}</small></span>`;
       if (nm) html += linkBadge(nm.rec, sp.tent);
       i = sp.end + 1;
     } else {
@@ -76,21 +79,23 @@ function linkBadge(r, tent) {
 }
 // "intent2.calendar.event_cancel" -> "calendar event cancel", "content.subject.sports" -> "sports"
 const pretty = (l) => String(l ?? '').replace(/^intent2\.|^content\.subject\.|^act\./, '').replace(/[._]/g, ' ');
+// a head's label is shown unless the server says otherwise (calibrated abstain, or the live display holding it back)
+const shown = (x) => x && x.shown !== false;
 function chips(m, tentative) {
   const h = m.heads || {};
   let s = '';
   if (m.intent) s += `<span class="chip intent" title="intent2 p=${m.intent.p}">intent <b>${esc(pretty(m.intent.label))}</b></span>`;
   if (m.act && m.act.label !== '<none>') s += `<span class="chip act" title="p=${m.act.p}">act <b>${esc(pretty(m.act.label))}</b></span>`;
-  if (h.emo) s += `<span class="chip emo" title="p=${h.emo.p}">emotion <b>${esc(pretty(h.emo.label))}</b></span>`;
-  if (h.subject) s += `<span class="chip" title="p=${h.subject.p}">topic <b>${esc(pretty(h.subject.label))}</b></span>`;
+  if (shown(h.emo)) s += `<span class="chip emo" title="p=${h.emo.p}">emotion <b>${esc(pretty(h.emo.label))}</b></span>`;
+  if (shown(h.subject)) s += `<span class="chip" title="p=${h.subject.p}">topic <b>${esc(pretty(h.subject.label))}</b></span>`;
   return tentative ? s.replace(/class="chip/g, 'class="chip tent') : s;
 }
 function headsPanel(m) {
   const h = m.heads || {};
   const pick = ['intent2', 'act', 'emo', 'subject', 'intent_lg', 'slurp', 'role', 'gender', 'ta_rate', 'ta_pitch', 'n_spk', 'pausing'];
   let s = '';
-  for (const k of pick) if (h[k] && h[k].label && h[k].label !== '<none>') s += `<span class="chip">${k} <b>${esc(pretty(h[k].label))}</b> ${(+h[k].p).toFixed(2)}</span>`;
-  for (const k of ['pii_ask', 'claim', 'claim_cw', 'tt_sarcasm', 'tt_informal', 'syn', 'overlap']) if (h[k] && h[k].p != null && h[k].p >= 0.5) s += `<span class="chip">${k} ${(+h[k].p).toFixed(2)}</span>`;
+  for (const k of pick) if (shown(h[k]) && h[k].label && h[k].label !== '<none>') s += `<span class="chip">${k} <b>${esc(pretty(h[k].label))}</b> ${(+h[k].p).toFixed(2)}</span>`;
+  for (const k of ['pii_ask', 'claim', 'claim_cw', 'tt_sarcasm', 'tt_informal', 'syn', 'overlap']) if (h[k] && h[k].p != null && (h[k].on ?? h[k].p >= 0.5)) s += `<span class="chip">${k} ${(+h[k].p).toFixed(2)}</span>`;
   if (h.safety) for (const [k, v] of Object.entries(h.safety)) s += `<span class="chip">safety ${esc(k)} ${(+v).toFixed(2)}</span>`;
   if (h.dim) s += `<span class="chip">arousal ${(+h.dim.arousal || 0).toFixed(2)} valence ${(+h.dim.valence || 0).toFixed(2)}</span>`;
   $('heads').innerHTML = s || '-';
@@ -208,6 +213,10 @@ function connect(kind, keepSource) {
   sent = []; samplesSent = 0;
   $('first').dataset.utt = '';
   const q = new URLSearchParams({ lookahead: $('chunk').value, hindi: $('hindi').value, endpoint_ms: $('endpoint').value });
+  // pass-through of the live display policy for experiments: ?raw=1, ?hold_margin=..., ?hold_updates=..., ...
+  const page = new URLSearchParams(location.search);
+  if (page.get('raw') === '1') q.set('partial_tags_raw', '1');
+  for (const k of ['calibrated', 'hold_margin', 'hold_updates', 'commit_s', 'utt_min_words', 'utt_pause_s', 'first_show']) if (page.has(k)) q.set(k, page.get(k));
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   ws = new WebSocket(`${proto}://${location.host}/v1/realtime?${q}`);
   ws.binaryType = 'arraybuffer';

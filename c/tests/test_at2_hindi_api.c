@@ -38,6 +38,7 @@ int main(int argc, char** argv) {
     fprintf(stderr, "create: %s\n", err);
     return 1;
   }
+  arc_at2_set_calibration(m, 0);   /* the PyTorch reference is the raw model (a calibration.json in V2_DIR is ignored) */
   char* idx = NULL;
   size_t idx_n = 0;
   if (arc_read_file(argv[2], &idx, &idx_n)) {

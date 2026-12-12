@@ -102,8 +102,15 @@ node deploy/demo/stream_wav.mjs examples/example_synth.wav --url ws://127.0.0.1:
   `names`, `events`, `heads` (every utterance head: emotion, topic, role, ...) and `hindi`.
 - **Tags as it happens**: `transcript.partial_tags` runs the tag layer and linker on the open utterance's streamed
   frames and words every chunk at `70,6` (every 400 ms at `70,1`; `partial_tags_ms`): per-word tags and spans with
-  `stable` (same label for 2 consecutive updates, or the word ended 1 s before the live edge), name links, and the
-  utterance heads (intent, act, emotion, topic), tentative until the final. About 11 ms per update on the Mac below.
+  `stable`, name links, and the utterance heads (intent, act, emotion, topic), tentative until the final. About 11 ms
+  per update on the Mac below. A display policy keeps them steady (c/docs/at2_calibration.md): tags only at or above
+  their calibrated threshold, a shown label changes only when another beats it by `hold_margin` for `hold_updates`
+  updates, words `commit_s` behind the live edge lock, utterance labels wait for `utt_min_words` words or a pause
+  (`heads.<h>.shown`). `partial_tags_raw=1` shows the raw read-outs.
+- **Calibration**: with `calibration.json` in the model folder, results are calibrated (temperature-scaled
+  probabilities, per-head thresholds, `words[].tag_p`; toxicity and the safety labels are off in the v2 release, and
+  utterance labels below their threshold abstain). `calibrated=false` per request or `--uncalibrated` / `ARC_CALIBRATED=0`
+  for the server gives the raw model.
 - **Hindi**: `hindi=final` (default) translates each final utterance (beam 4). `hindi=live` also re-translates the
   open utterance every `hindi_every` s (1.0, greedy) and sends `transcript.live` with `hindi.text` and `hindi.stable`,
   the prefix two consecutive re-translations agreed on (local agreement 2); the stable part only grows, and the final

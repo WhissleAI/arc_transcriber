@@ -2,6 +2,7 @@
  * transformer encoder layers, GELU, LayerNorm eps 1e-5, mean-pooled word channel, sinusoidal frame positions).
  * Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see LICENSE. */
 #include "arc_at2_tags.h"
+#include "arc_at2_live.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -30,6 +31,10 @@ struct arc_at2_tags {
   char*** labels;
   float* zbuf;
   unsigned char* on;   /* per head: computed (arc_at2_tags_enable), NULL = all */
+  arc_at2_cal_head* cal[2];   /* calibration.json per head: [0] audio path, [1] text path; NULL: none */
+  arc_json* cal_json;
+  int cal_on;
+  int cal_abstain;
 };
 
 static const char* KN[] = {"word", "wbin", "cls", "soft", "soft_mb", "mbin", "bin", "reg", "frame", "sec", "fbin"};
@@ -163,8 +168,54 @@ fail:
   return NULL;
 }
 
+static void cal_free(arc_at2_tags* t) {
+  for (int p = 0; p < 2; ++p) {
+    arc_at2_cal_heads_free(t->cal[p], t->nh);
+    t->cal[p] = NULL;
+  }
+  arc_json_free(t->cal_json);
+  t->cal_json = NULL;
+  t->cal_on = 0;
+}
+
+int arc_at2_tags_load_calibration(arc_at2_tags* t, const char* path) {
+  if (!t || !path) return -1;
+  if (!arc_vfs_find(path)) {   /* a blob (arc_at2_config.blobs) or a file */
+    FILE* f = fopen(path, "rb");
+    if (!f) return 1;
+    fclose(f);
+  }
+  char* js = NULL;
+  size_t jn = 0;
+  if (arc_read_file(path, &js, &jn)) return -1;
+  arc_json* j = arc_json_parse(js, jn);
+  arc_free(js);
+  if (!j) return -1;
+  if (!arc_at2_cal_is(j)) {
+    arc_seterr("%s: not an arc-at2-calibration file", path);
+    arc_json_free(j);
+    return -1;
+  }
+  cal_free(t);
+  t->cal[0] = arc_at2_cal_heads(j, "audio", t->heads, t->nh);
+  t->cal[1] = arc_at2_cal_heads(j, "text", t->heads, t->nh);
+  t->cal_json = j;
+  t->cal_on = 1;
+  return 0;
+}
+int arc_at2_tags_has_calibration(const arc_at2_tags* t) { return t && t->cal_json != NULL; }
+void arc_at2_tags_set_calibrated(arc_at2_tags* t, int on) {
+  if (t) t->cal_on = on && t->cal_json != NULL;
+}
+void arc_at2_tags_set_abstain(arc_at2_tags* t, int on) {
+  if (t) t->cal_abstain = on;
+}
+int arc_at2_tags_calibrated(const arc_at2_tags* t) { return t && t->cal_on && t->cal_json; }
+const arc_json* arc_at2_tags_calibration_json(const arc_at2_tags* t) { return t ? t->cal_json : NULL; }
+
 void arc_at2_tags_free(arc_at2_tags* t) {
   if (!t) return;
+  cal_free(t);
   for (int i = 0; i < t->nh; ++i) arc_free(t->labels[i]);
   arc_free(t->labels);
   arc_free(t->heads);
@@ -424,12 +475,72 @@ static void runs(spans_t* v, int head, const int* lab, int n, const float* P, in
 
 void arc_at2_decoded_free(arc_at2_decoded* d) {
   if (!d) return;
-  for (int i = 0; d->p && i < d->n_heads; ++i) arc_free(d->p[i]);
+  for (int i = 0; i < d->n_heads; ++i) {
+    if (d->p) arc_free(d->p[i]);
+    if (d->p_raw) arc_free(d->p_raw[i]);
+    if (d->thr) arc_free(d->thr[i]);
+  }
   arc_free(d->p);
+  arc_free(d->p_raw);
+  arc_free(d->thr);
+  arc_free(d->shown);
   arc_free(d->rows);
   arc_free(d->label);
   arc_free(d->spans);
   memset(d, 0, sizeof *d);
+}
+
+/* probabilities of one head's logits x [R, n] at temperature T (REG / SEC: T unused) */
+static float* head_probs(const arc_at2_head* hd, const float* x, int R, float T, int* rows_out) {
+  int n = hd->n;
+  float* p = NULL;
+  float iT = 1.0f / T;
+  switch (hd->kind) {
+    case ARC_AT2_WORD:
+    case ARC_AT2_CLS:
+    case ARC_AT2_SOFT: {
+      p = arc_malloc(sizeof(float) * (size_t)R * n);
+      float* z = arc_malloc(sizeof(float) * (size_t)n);
+      for (int r = 0; r < R; ++r) {
+        for (int c = 0; c < n; ++c) z[c] = x[(size_t)r * n + c] * iT;
+        softmax(z, n, p + (size_t)r * n);
+      }
+      arc_free(z);
+      break;
+    }
+    case ARC_AT2_WBIN:
+    case ARC_AT2_FBIN:
+    case ARC_AT2_FRAME:
+    case ARC_AT2_BIN:
+    case ARC_AT2_MBIN:
+    case ARC_AT2_SOFT_MB:
+      p = arc_malloc(sizeof(float) * (size_t)R * n);
+      for (size_t i = 0; i < (size_t)R * n; ++i) p[i] = sigm(x[i] * iT);
+      break;
+    case ARC_AT2_REG:
+      p = arc_malloc(sizeof(float) * (size_t)n);
+      for (int c = 0; c < n; ++c) p[c] = (float)((double)x[c] * hd->zsd[c] + hd->zmean[c]);
+      break;
+    case ARC_AT2_SEC: {   /* second s = frames with floor(f * 0.08) == s; mean logit, then sigmoid */
+      int S = (int)ceil(R * 0.08);
+      if (S < 1) S = 1;
+      p = arc_calloc(sizeof(float) * (size_t)S * n);
+      float* cnt = arc_calloc(sizeof(float) * (size_t)S);
+      for (int r = 0; r < R; ++r) {
+        int s = (int)floor(r * 0.08f);
+        if (s > S - 1) s = S - 1;
+        cnt[s] += 1;
+        for (int c = 0; c < n; ++c) p[(size_t)s * n + c] += x[(size_t)r * n + c];
+      }
+      for (int s = 0; s < S; ++s)
+        for (int c = 0; c < n; ++c) p[(size_t)s * n + c] = sigm(p[(size_t)s * n + c] / (cnt[s] > 1 ? cnt[s] : 1));
+      arc_free(cnt);
+      R = S;
+      break;
+    }
+  }
+  *rows_out = R;
+  return p;
 }
 
 int arc_at2_tags_decode(const arc_at2_tags* t, const arc_at2_tag_out* o, arc_at2_decoded* d) {
@@ -438,6 +549,14 @@ int arc_at2_tags_decode(const arc_at2_tags* t, const arc_at2_tag_out* o, arc_at2
   d->p = arc_calloc(sizeof(float*) * (size_t)(t->nh + 1));
   d->rows = arc_calloc(sizeof(int) * (size_t)(t->nh + 1));
   d->label = arc_malloc(sizeof(int) * (size_t)(t->nh + 1));
+  d->shown = arc_malloc((size_t)t->nh + 1);
+  memset(d->shown, 1, (size_t)t->nh + 1);
+  const arc_at2_cal_head* cal = t->cal_on ? t->cal[o->T > 0 ? 0 : 1] : NULL;
+  if (cal) {
+    d->calibrated = 1;
+    d->p_raw = arc_calloc(sizeof(float*) * (size_t)(t->nh + 1));
+    d->thr = arc_calloc(sizeof(float*) * (size_t)(t->nh + 1));
+  }
   spans_t v = {0};
   int* lab = arc_malloc(sizeof(int) * (size_t)((o->T > o->W ? o->T : o->W) + 1));
   for (int h = 0; h < t->nh; ++h) {
@@ -446,15 +565,34 @@ int arc_at2_tags_decode(const arc_at2_tags* t, const arc_at2_tag_out* o, arc_at2
     const float* x = o->logits[h];
     d->label[h] = -1;
     if (!R || !x) continue;
-    float* p = NULL;
+    const arc_at2_cal_head* C = cal ? &cal[h] : NULL;
+    const float* th = C ? C->thr : NULL;
+    int Rp = R;
+    float* p = head_probs(hd, x, R, C ? C->T : 1.0f, &Rp);
+    if (C) {
+      int r2;
+      d->p_raw[h] = C->T != 1.0f ? head_probs(hd, x, R, 1.0f, &r2) : NULL;
+      if (!d->p_raw[h]) {
+        d->p_raw[h] = arc_malloc(sizeof(float) * (size_t)Rp * n);
+        memcpy(d->p_raw[h], p, sizeof(float) * (size_t)Rp * n);
+      }
+      if (th) {
+        d->thr[h] = arc_malloc(sizeof(float) * (size_t)n);
+        memcpy(d->thr[h], th, sizeof(float) * (size_t)n);
+      }
+    }
     switch (hd->kind) {
       case ARC_AT2_WORD:
-        p = arc_malloc(sizeof(float) * (size_t)R * n);
         for (int r = 0; r < R; ++r) {
-          softmax(x + (size_t)r * n, n, p + (size_t)r * n);
+          const float* xr = x + (size_t)r * n;
+          const float* pr = p + (size_t)r * n;
           int b = 0;
-          for (int c = 1; c < n; ++c)
-            if (x[(size_t)r * n + c] > x[(size_t)r * n + b]) b = c;
+          if (th) {   /* the best tag class, kept only at or above its threshold */
+            b = arc_at2_cal_word_class(pr, n, th);
+          } else {
+            for (int c = 1; c < n; ++c)
+              if (xr[c] > xr[b]) b = c;
+          }
           lab[r] = b;
         }
         runs(&v, h, lab, R, p, n, 1, 0);
@@ -462,12 +600,11 @@ int arc_at2_tags_decode(const arc_at2_tags* t, const arc_at2_tag_out* o, arc_at2
       case ARC_AT2_WBIN:
       case ARC_AT2_FBIN:
       case ARC_AT2_FRAME:
-        p = arc_malloc(sizeof(float) * (size_t)R * n);
-        for (size_t i = 0; i < (size_t)R * n; ++i) p[i] = sigm(x[i]);
         for (int c = 0; c < n; ++c) {
           /* run label: the class (class 0 as n, since 0 reads as "off"; set back below) */
           int lv = hd->kind == ARC_AT2_FRAME ? (c ? c : n) : 1;
-          for (int r = 0; r < R; ++r) lab[r] = p[(size_t)r * n + c] >= 0.5f ? lv : 0;
+          float tc = th ? th[c] : 0.5f;
+          for (int r = 0; r < R; ++r) lab[r] = p[(size_t)r * n + c] >= tc ? lv : 0;
           int s0 = v.n;
           runs(&v, h, lab, R, p, n, 0, c);
           if (hd->kind == ARC_AT2_FRAME && c == 0)
@@ -476,44 +613,18 @@ int arc_at2_tags_decode(const arc_at2_tags* t, const arc_at2_tag_out* o, arc_at2
         break;
       case ARC_AT2_CLS:
       case ARC_AT2_SOFT: {
-        p = arc_malloc(sizeof(float) * (size_t)n);
-        softmax(x, n, p);
         int b = 0;
         for (int c = 1; c < n; ++c)
           if (x[c] > x[b]) b = c;
         if (hd->kind == ARC_AT2_CLS) d->label[h] = b;
+        if (th && t->cal_abstain) d->shown[h] = p[b] >= th[b];
         break;
       }
-      case ARC_AT2_BIN:
-      case ARC_AT2_MBIN:
-      case ARC_AT2_SOFT_MB:
-        p = arc_malloc(sizeof(float) * (size_t)n);
-        for (int c = 0; c < n; ++c) p[c] = sigm(x[c]);
+      default:
         break;
-      case ARC_AT2_REG:
-        p = arc_malloc(sizeof(float) * (size_t)n);
-        for (int c = 0; c < n; ++c) p[c] = (float)((double)x[c] * hd->zsd[c] + hd->zmean[c]);
-        break;
-      case ARC_AT2_SEC: {   /* second s = frames with floor(f * 0.08) == s; mean logit, then sigmoid */
-        int S = (int)ceil(R * 0.08);
-        if (S < 1) S = 1;
-        p = arc_calloc(sizeof(float) * (size_t)S * n);
-        float* cnt = arc_calloc(sizeof(float) * (size_t)S);
-        for (int r = 0; r < R; ++r) {
-          int s = (int)floor(r * 0.08f);
-          if (s > S - 1) s = S - 1;
-          cnt[s] += 1;
-          for (int c = 0; c < n; ++c) p[(size_t)s * n + c] += x[(size_t)r * n + c];
-        }
-        for (int s = 0; s < S; ++s)
-          for (int c = 0; c < n; ++c) p[(size_t)s * n + c] = sigm(p[(size_t)s * n + c] / (cnt[s] > 1 ? cnt[s] : 1));
-        arc_free(cnt);
-        R = S;
-        break;
-      }
     }
     d->p[h] = p;
-    d->rows[h] = R;
+    d->rows[h] = Rp;
   }
   arc_free(lab);
   d->spans = v.s;

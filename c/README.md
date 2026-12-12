@@ -248,6 +248,18 @@ build/test_at2_api V2 REF
 Speed (CPU, 4 threads, x86-64 AVX2, a shared 48-core machine under load): the tag layer adds about 10-15 ms per
 second of audio (RTFx ~70-100 on its own; int8 ~8.5 ms); linking costs 1-3 ms per mention for lists of 10-100 entries and ~9 ms for 10,000
 (+ ~8 ms for the string snap); encoding a 10,000-entry list takes ~0.6 s, once.
+## Arc Transcriber v2 calibration and steady live tags
+
+With `calibration.json` in the model folder (`arc_at2_config.calibration`: 0 use when present, 1 require, -1 raw),
+results are temperature-scaled per head and path, word tags need their calibrated p at or above the head's threshold,
+heads that could not be validated on dev (toxicity, safety) never fire, and utterance labels abstain only with
+`arc_at2_config.abstain = 1`. `arc_utt_head_raw` / `_thresholds` / `_shown` and `arc_utt_word_tag_p` expose the
+values. TAGS / LIVE stream records go through a display policy (`src/arc_at2_live.c`: threshold, hysteresis with a
+margin and a hold, words locked behind the live edge, utterance labels after N words or a pause; `raw_partial_tags`
+turns it off). Fit, test numbers and the before / after of live flicker: [docs/at2_calibration.md](docs/at2_calibration.md).
+`build/test_at2_live` (in `make test`) checks the policy and the file parser without weights; `build/nft2/arc-at2-live-eval`
+measures live stability headlessly.
+
 ## Arc Transcriber v2 live streaming: `arc_at2_stream_*`
 
 One continuous audio stream, any chunk size. The ASR's front end runs incrementally and each encoder chunk runs as soon

@@ -102,9 +102,15 @@ paths:
         `session.stats` (every 2 s of audio: `stats: {audio_s, compute_s, rtf}`; finals and live records carry it too);
         `transcript.partial_tags` (tags as it happens: the tag layer and linker on the open utterance's streamed frames
         and words so far, every encoder chunk at 70,6 or every `partial_tags_ms` (auto 400 at 70,1): `words` with `tag`
-        and `stable`, `tags` with `stable`, `names`, `intent`, `act`, `heads`, `heads_tentative: true`, `ms`; a word's
-        tag is stable once it kept its label for 2 consecutive updates or ended >= 1 s before the live edge; the final
-        stays the definitive read-out); `session.updated` (+ `names`: the list size); `session.closed` (+ `stats`). No `transcript.endpoint`,
+        and `stable`, `tags` with `stable`, `names`, `intent`, `act`, `heads`, `heads_tentative: true`, `ms`; with the
+        model's calibration.json the tags go through a display policy: a word's tag shows only at or above its calibrated
+        threshold, a shown label changes only when another beats it by `hold_margin` for `hold_updates` updates, words
+        `commit_s` behind the live edge lock, and the utterance labels stay hidden (`heads.<h>.shown: false`, no
+        `intent` / `act`) until `utt_min_words` words or a pause; `stable` = locked or settled; `partial_tags_raw=1` gives
+        the raw read-outs (stable = same label for 2 updates or >= 1 s behind the edge); the final stays the definitive
+        read-out). Calibrated results carry `words[].tag_p` (the tag's calibrated probability), `heads.<h>.shown` for
+        cls / soft heads (false = below the head's threshold: abstain) and `heads.<h>.on` for thresholded binary heads;
+        `session.created` adds `calibrated` and `partial_tags_raw`; `session.updated` (+ `names`: the list size); `session.closed` (+ `stats`). No `transcript.endpoint`,
         `transcript.tags`, `event` or `frame` messages; `session.update` takes `names` only.
       parameters:
         - {name: domain, in: query, schema: {type: string, default: unknown}}
@@ -126,6 +132,14 @@ paths:
         - {name: partial_tags_ms, in: query, schema: {type: integer, default: 0}, description: 'v2: transcript.partial_tags at most every this many ms of audio (0 = auto: every chunk at 70,6, 400 at 70,1; -1 = off)'}
         - {name: live_tags, in: query, schema: {type: boolean, default: false}, description: 'v2: transcript.live records (provisional tags) without live Hindi'}
         - {name: link_names, in: query, schema: {type: boolean, default: true}, description: 'v2: link entity spans to the names list'}
+        - {name: calibrated, in: query, schema: {type: boolean, default: true}, description: 'v2: use the model folder''s calibration.json (temperatures, thresholds; heads it switches off never fire); false = the raw model'}
+        - {name: partial_tags_raw, in: query, schema: {type: boolean, default: false}, description: 'v2: transcript.partial_tags without the live display policy'}
+        - {name: hold_margin, in: query, schema: {type: number}, description: 'v2 display policy: probability margin a new label needs over the shown one (default from calibration.json, 0.15)'}
+        - {name: hold_updates, in: query, schema: {type: integer}, description: 'v2 display policy: consecutive updates a new label must hold (default 3)'}
+        - {name: commit_s, in: query, schema: {type: number}, description: 'v2 display policy: words this far behind the live edge lock until the final (default 2.5; < 0 never)'}
+        - {name: utt_min_words, in: query, schema: {type: integer}, description: 'v2 display policy: utterance labels hidden until this many words (default 2) or a pause'}
+        - {name: utt_pause_s, in: query, schema: {type: number}, description: 'v2 display policy: a pause this long also opens the utterance labels (default 0.4)'}
+        - {name: first_show, in: query, schema: {type: integer, enum: [-1, 1, 2]}, description: 'v2 display policy: a new word''s first tag shows at once (1), only when it clears its threshold by hold_margin (2, default), or only after the hold (-1)'}
       responses:
         '101': {description: Switching Protocols}
         '400': {$ref: '#/components/responses/Error'}

@@ -70,6 +70,7 @@ static struct {
   arc_at2** m;          /* ARC_MODEL_AT2: the engines (S.e unused) */
   char at2_lookahead[8];   /* ARC_LOOKAHEAD: the default lookahead of v2 streams (70,6) */
   int hindi_loaded;     /* v2: hindi/ loaded on every engine (ARC_HINDI) */
+  int at2_calibrated;   /* v2: use the model's calibration.json by default (ARC_CALIBRATED, default 1; per request "calibrated") */
   char static_dir[1200];   /* ARC_STATIC_DIR: files served at / (a demo page); "" = GET / answers the service JSON */
   char samples_dir[1200];  /* ARC_SAMPLES_DIR: WAV / names files served at /samples/ */
 } S = {.mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER};
@@ -173,6 +174,13 @@ static int opt_int(const cJSON* o, const char* k, int def) {
   return def;
 }
 
+static float opt_float(const cJSON* o, const char* k, float def) {
+  const cJSON* v = cJSON_GetObjectItemCaseSensitive(o, k);
+  if (cJSON_IsNumber(v)) return (float)v->valuedouble;
+  if (cJSON_IsString(v) && *v->valuestring) return (float)atof(v->valuestring);
+  return def;
+}
+
 /* a request's lm_weight: 0 if absent (the server's weight), 1 and *w if valid, -1 and a message if not */
 static int opt_lm_weight(const cJSON* o, float* w, char* err, size_t n) {
   const cJSON* v = cJSON_GetObjectItemCaseSensitive(o, "lm_weight");
@@ -201,7 +209,8 @@ static void add_query_opts(const http_req* r, cJSON* o) {
                             "numbers", "link_names", "one_utterance", "beams", "terms", "topic", "tags", "tagger_domain",
                             "sample_rate", "channels", "partials", "frames", "delay_ms", "lm_weight",
                             /* Arc Transcriber v2 */ "lookahead", "hindi", "hindi_every", "hindi_beam", "endpoint_ms", "live_tags",
-                            "partial_tags_ms", NULL};
+                            "partial_tags_ms", "calibrated", "partial_tags_raw", "hold_margin", "hold_updates", "commit_s",
+                            "utt_min_words", "utt_pause_s", "first_show", NULL};
   char v[4096];
   for (int i = 0; K[i]; ++i)
     if (http_query(r, K[i], v, sizeof v)) opt_set_str(o, K[i], v);
@@ -735,23 +744,27 @@ static cJSON* at2_heads_json(const arc_result* r, int i) {
         !strcmp(x->kind, "sec") || !strcmp(x->kind, "fbin"))
       continue;
     cJSON* y = cJSON_AddObjectToObject(o, x->head);
+    const float* thr = arc_utt_head_thresholds(r, i, k);
     if (!strcmp(x->kind, "cls") || !strcmp(x->kind, "soft")) {
       int b = 0;
       for (int c = 1; c < x->n; ++c)
         if (x->p[c] > x->p[b]) b = c;
       cJSON_AddStringToObject(y, "label", x->label ? x->label : x->labels[b]);
       add_num(y, "p", x->label ? x->label_p : x->p[b], 4);
+      /* shown: the calibrated label clears its threshold (else abstain) and the live display shows it */
+      cJSON_AddBoolToObject(y, "shown", arc_utt_head_shown(r, i, k));
       if (!strcmp(x->kind, "soft")) {
         cJSON* d = cJSON_AddObjectToObject(y, "dist");
         for (int c = 0; c < x->n; ++c) add_num(d, x->labels[c], x->p[c], 4);
       }
     } else if (!strcmp(x->kind, "bin") && x->n == 1) {
       add_num(y, "p", x->p[0], 4);
+      if (thr) cJSON_AddBoolToObject(y, "on", x->p[0] >= thr[0]);   /* calibrated: p at or above the head's threshold */
     } else if (!strcmp(x->kind, "reg")) {
       for (int c = 0; c < x->n; ++c) add_num(y, x->labels[c], x->p[c], 4);
-    } else {   /* bin with several labels, mbin, soft_mb */
+    } else {   /* bin with several labels, mbin, soft_mb: the labels that fire (calibrated thresholds, else 0.5) */
       for (int c = 0; c < x->n; ++c)
-        if (x->p[c] >= 0.5f) add_num(y, x->labels[c], x->p[c], 4);
+        if (x->p[c] >= (thr ? thr[c] : 0.5f)) add_num(y, x->labels[c], x->p[c], 4);
     }
   }
   return o;
@@ -760,6 +773,13 @@ static cJSON* at2_heads_json(const arc_result* r, int i) {
 /* one v2 utterance: the v1 segment shape (utt_json) plus names, events, heads and hindi */
 static cJSON* at2_utt_json(const arc_result* r, int i, int id) {
   cJSON* o = utt_json(&r->utts[i], id);
+  /* the calibrated probability of each word's tag */
+  cJSON* ws = cJSON_GetObjectItemCaseSensitive(o, "words");
+  int nw = cJSON_GetArraySize(ws);
+  for (int k = 0; k < nw; ++k) {
+    float p = arc_utt_word_tag_p(r, i, k);
+    if (p >= 0) add_num(cJSON_GetArrayItem(ws, k), "tag_p", p, 4);
+  }
   cJSON_AddItemToObject(o, "names", names_json(r));
   cJSON_AddItemToObject(o, "events", events_json(r->events, r->n_events));
   cJSON_AddItemToObject(o, "heads", at2_heads_json(r, i));
@@ -850,6 +870,7 @@ static char* transcribe_at2(const float* pcm, size_t n, const cJSON* opts, const
     return NULL;
   }
   arc_at2* m = S.m[wi];
+  arc_at2_set_calibration(m, opt_bool(opts, "calibrated", S.at2_calibrated));
   at2_collect c = {cJSON_CreateArray(), cJSON_CreateArray(), cJSON_CreateArray(), cJSON_CreateArray(), NULL, 0};
   arc_at2_stream_config sc = {.lookahead = la,
                               .endpoint_ms = opt_int(opts, "endpoint_ms", 0),
@@ -1814,6 +1835,7 @@ static void handle_realtime_at2(http_req* r) {
   arc_at2* m = S.m[wi];
   char err[512] = "";
   int n_names = 0;
+  arc_at2_set_calibration(m, opt_bool(q, "calibrated", S.at2_calibrated));
   if (at2_apply_session(m, q, err, sizeof err, &n_names)) {
     release_engine(wi);
     cJSON_Delete(q);
@@ -1832,7 +1854,15 @@ static void handle_realtime_at2(http_req* r) {
                               .no_names = !opt_bool(q, "link_names", 1),
                               .no_events = !opt_bool(q, "events", 1),
                               .on_output = at2_on_stream,
-                              .user = &ctx};
+                              .user = &ctx,
+                              /* live display policy for partial_tags (0 = the model's calibration.json defaults) */
+                              .raw_partial_tags = opt_bool(q, "partial_tags_raw", 0),
+                              .hold_margin = opt_float(q, "hold_margin", 0),
+                              .hold_updates = opt_int(q, "hold_updates", 0),
+                              .commit_s = opt_float(q, "commit_s", 0),
+                              .utt_min_words = opt_int(q, "utt_min_words", 0),
+                              .utt_pause_s = opt_float(q, "utt_pause_s", 0),
+                              .first_show = opt_int(q, "first_show", 0)};
   if (sc.live_every_s < 0.25f) sc.live_every_s = 0.25f;
   cJSON_Delete(q);
   double t_open = http_now_ms();
@@ -1859,6 +1889,8 @@ static void handle_realtime_at2(http_req* r) {
     add_num(o, "hindi_every", sc.live_every_s, 2);
     cJSON_AddNumberToObject(o, "threads", S.threads);
     cJSON_AddNumberToObject(o, "names", n_names);
+    cJSON_AddBoolToObject(o, "calibrated", arc_at2_calibration(m));
+    cJSON_AddBoolToObject(o, "partial_tags_raw", sc.raw_partial_tags);
     add_num(o, "open_ms", open_ms, 1);
     ws_obj(r->fd, o);
   }
@@ -2141,13 +2173,14 @@ int main(int argc, char** argv) {
     else if (!strcmp(argv[i], "--workers") && i + 1 < argc) setenv("ARC_WORKERS", argv[++i], 1);
     else if (!strcmp(argv[i], "--lookahead") && i + 1 < argc) setenv("ARC_LOOKAHEAD", argv[++i], 1);
     else if (!strcmp(argv[i], "--hindi") && i + 1 < argc) setenv("ARC_HINDI", argv[++i], 1);
+    else if (!strcmp(argv[i], "--uncalibrated")) setenv("ARC_CALIBRATED", "0", 1);
     else if (!strcmp(argv[i], "--static") && i + 1 < argc) setenv("ARC_STATIC_DIR", argv[++i], 1);
     else if (!strcmp(argv[i], "--samples") && i + 1 < argc) setenv("ARC_SAMPLES_DIR", argv[++i], 1);
     else if (!strcmp(argv[i], "--healthcheck")) return http_healthcheck(atoi(port_s), "/v1/health/ready");
     else if (!strcmp(argv[i], "--version")) { printf("arc-serve %s (libarc %s)\n", ARC_DEPLOY_VERSION, arc_version()); return 0; }
     else {
       fprintf(stderr, "usage: %s [serve] [--port N] [--host ADDR] [--model DIR|NAME] [--lm FILE.arclm] [--lm-weight W] [--threads N]\n"
-                      "       [--workers N] [--lookahead 70,6|70,1] [--hindi int8|fp32|off] [--static DIR] [--samples DIR]\n", argv[0]);
+                      "       [--workers N] [--lookahead 70,6|70,1] [--hindi int8|fp32|off] [--uncalibrated] [--static DIR] [--samples DIR]\n", argv[0]);
       return 2;
     }
   }
@@ -2202,6 +2235,7 @@ int main(int argc, char** argv) {
   if (S.kind == ARC_MODEL_AT2) {
     const char* la = env_or("ARC_LOOKAHEAD", "70,6");
     const char* hm = env_or("ARC_HINDI", "int8");
+    S.at2_calibrated = atoi(env_or("ARC_CALIBRATED", "1")) != 0;
     snprintf(S.at2_lookahead, sizeof S.at2_lookahead, "%s", la);
     if (strcmp(la, "70,6") && strcmp(la, "70,1")) {
       fprintf(stderr, "arc-serve: ARC_LOOKAHEAD must be 70,6 or 70,1\n");

@@ -244,19 +244,21 @@ static void with_weights(const char* dir, const char* wav) {
   }
   /* blobs, no folder */
   {
-    const char* files[] = {"tags/tags.json", "tags/tags.safetensors", "tags/tokenizer.model", "tags/linker.safetensors"};
-    arc_at2_blob bl[4];
-    int okb = 1;
-    for (int i = 0; i < 4; ++i) {
+    /* calibration.json too when the folder has one (the folder load uses it) */
+    const char* files[] = {"tags/tags.json", "tags/tags.safetensors", "tags/tokenizer.model", "tags/linker.safetensors", "calibration.json"};
+    arc_at2_blob bl[5];
+    int okb = 1, nb = 4;
+    for (int i = 0; i < 5; ++i) {
       char p[1200];
       snprintf(p, sizeof p, "%s/%s", dir, files[i]);
       bl[i].path = files[i];
       bl[i].data = slurp(p, &bl[i].size);
-      okb &= bl[i].data != NULL;
+      if (i < 4) okb &= bl[i].data != NULL;
+      else if (bl[i].data) nb = 5;
     }
     arc_at2_config_default(&c);
     c.blobs = bl;
-    c.n_blobs = 4;
+    c.n_blobs = nb;
     s = okb ? arc_at2_open(NULL, &c, err, sizeof err) : NULL;
     CHECK(s != NULL, "open from blobs: %s", err);
     if (s) {
@@ -271,7 +273,7 @@ static void with_weights(const char* dir, const char* wav) {
       arc_result_free(r);
       arc_at2_destroy(s);
     }
-    for (int i = 0; i < 4; ++i) arc_free((void*)bl[i].data);
+    for (int i = 0; i < 5; ++i) arc_free((void*)bl[i].data);
   }
   printf("tags: %s\n", a);
   arc_result_free(full);
