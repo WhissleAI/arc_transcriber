@@ -723,11 +723,13 @@ int arc_utt_trunk(const arc_result* r, int i, const float** rows, int* T, int* W
  * Records: PARTIAL (the open utterance's words so far; RNNT words are not revised, only the last word can still grow),
  * LIVE (every live_every_s of audio while an utterance is open, when hindi = LIVE or live_tags: provisional tags on the
  * words so far and, hindi = LIVE, a greedy re-translation with a local-agreement-2 stable prefix), FINAL (the
- * utterance's arc_result: words with times, tags, heads, names, and arc_utt_hindi). Times are stream seconds.
+ * utterance's arc_result: words with times, tags, heads, names, and arc_utt_hindi), TAGS (tags_every_ms: the tag layer and
+ * linker on the open utterance's words and streamed frames so far, with per-word stability; the heads stay tentative
+ * until the FINAL, which is computed as before). Times are stream seconds.
  * --------------------------------------------------------------------------------------------------------------- */
 typedef struct arc_at2_stream arc_at2_stream;
 enum { ARC_AT2_HINDI_OFF = 0, ARC_AT2_HINDI_FINAL = 1, ARC_AT2_HINDI_LIVE = 2 };
-enum { ARC_AT2_OUT_PARTIAL = 1, ARC_AT2_OUT_LIVE = 2, ARC_AT2_OUT_FINAL = 3 };
+enum { ARC_AT2_OUT_PARTIAL = 1, ARC_AT2_OUT_LIVE = 2, ARC_AT2_OUT_FINAL = 3, ARC_AT2_OUT_TAGS = 4 };
 typedef struct {
   int kind;                    /* ARC_AT2_OUT_* */
   int id;                      /* utterance number, from 0 */
@@ -739,7 +741,9 @@ typedef struct {
   const char* hindi;           /* LIVE: the latest re-translation; FINAL: the final translation (NULL: none) */
   const char* hindi_stable;    /* LIVE: the committed prefix (local agreement of two consecutive updates); FINAL: = hindi */
   float audio_s;               /* audio pushed so far (s) */
-  float ms;                    /* FINAL / LIVE: wall ms of the tag layer + linker + Hindi for this record */
+  float ms;                    /* FINAL / LIVE / TAGS: wall ms of the tag layer + linker (+ Hindi) for this record */
+  const unsigned char* stable; /* TAGS: per word, 1 once its tag (arc_word.tag, none included) kept the same label for 2
+                                * consecutive updates or the word ended >= 1 s before the live edge; else NULL */
 } arc_at2_stream_out;
 typedef struct {
   const char* lookahead;       /* "70,6" (default) or "70,1"; a change reopens the ASR (seconds) */
@@ -749,6 +753,9 @@ typedef struct {
   int hindi_beam;              /* FINAL translation beam; 0 = the Hindi config's */
   float live_every_s;          /* LIVE period in audio seconds; default 1.0 */
   int live_tags;               /* LIVE records with tags even when hindi is not LIVE */
+  int tags_every_ms;           /* TAGS records (tags, names, heads on the open utterance): at most every this many ms of
+                                * audio, when new encoder frames came in; 0 = auto (every chunk at 70,6, 400 ms at 70,1),
+                                * < 0 = off */
   int no_names, no_events;     /* skip the names linker / frame events */
   void (*on_output)(const arc_at2_stream_out* out, void* user);
   void* user;

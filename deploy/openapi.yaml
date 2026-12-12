@@ -100,7 +100,11 @@ paths:
         re-translations agreed on (local agreement 2), never retracted until the final); `transcript.final` (a
         `Segment` with the v2 fields `names`, `events`, `heads`, `hindi`, plus `ms`: wall ms of tags + names + Hindi);
         `session.stats` (every 2 s of audio: `stats: {audio_s, compute_s, rtf}`; finals and live records carry it too);
-        `session.updated` (+ `names`: the list size); `session.closed` (+ `stats`). No `transcript.endpoint`,
+        `transcript.partial_tags` (tags as it happens: the tag layer and linker on the open utterance's streamed frames
+        and words so far, every encoder chunk at 70,6 or every `partial_tags_ms` (auto 400 at 70,1): `words` with `tag`
+        and `stable`, `tags` with `stable`, `names`, `intent`, `act`, `heads`, `heads_tentative: true`, `ms`; a word's
+        tag is stable once it kept its label for 2 consecutive updates or ended >= 1 s before the live edge; the final
+        stays the definitive read-out); `session.updated` (+ `names`: the list size); `session.closed` (+ `stats`). No `transcript.endpoint`,
         `transcript.tags`, `event` or `frame` messages; `session.update` takes `names` only.
       parameters:
         - {name: domain, in: query, schema: {type: string, default: unknown}}
@@ -119,6 +123,7 @@ paths:
         - {name: hindi_every, in: query, schema: {type: number, default: 1.0, minimum: 0.25}, description: 'v2: seconds of audio between transcript.live records'}
         - {name: hindi_beam, in: query, schema: {type: integer, default: 4}, description: 'v2: beam of the final translation'}
         - {name: endpoint_ms, in: query, schema: {type: integer, default: 640}, description: 'v2: pause without a new word that closes an utterance'}
+        - {name: partial_tags_ms, in: query, schema: {type: integer, default: 0}, description: 'v2: transcript.partial_tags at most every this many ms of audio (0 = auto: every chunk at 70,6, 400 at 70,1; -1 = off)'}
         - {name: live_tags, in: query, schema: {type: boolean, default: false}, description: 'v2: transcript.live records (provisional tags) without live Hindi'}
         - {name: link_names, in: query, schema: {type: boolean, default: true}, description: 'v2: link entity spans to the names list'}
       responses:

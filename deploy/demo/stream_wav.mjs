@@ -3,7 +3,9 @@
 // summary: real-time factor (the server's compute / audio) and end-of-utterance latency (wall time from sending the
 // audio of an utterance's last word to receiving its final; the word's end is the RNNT's timestamp, which trails the
 // sound, so eou_speech_ms also measures from the last voiced 20 ms frame of the WAV, -40 dBFS, before the next word).
-// Nothing is played aloud.
+// Live tags (transcript.partial_tags; toxicity left out, as on the page): the time from a word first appearing to its tag first appearing, tag changes after a
+// word was first shown (flicker), changes after it was marked stable, and utterance-chip (intent, act, emotion, topic)
+// changes per utterance. Nothing is played aloud.
 //   node deploy/demo/stream_wav.mjs file.wav [--url ws://127.0.0.1:8090/v1/realtime] [--lookahead 70,6] [--hindi final|live|off]
 //        [--names names.json] [--fast] [--quiet]
 import { readFileSync } from 'node:fs';
@@ -51,17 +53,53 @@ function lastVoiced(t0, t1) {
   }
   return last;
 }
+// live tags bookkeeping: per word "utt:index"
+const wordSeen = new Map(), wordText = new Map(), firstTag = new Map(), shown = new Map(), stableAt = new Map();
+const flips = new Map(), flipsAfterStable = new Map(), chipSeq = new Map();
+let ptags = 0, ptagMs = [], finalFlips = 0;
+const chipKey = (m) => [m.intent?.label, m.act?.label, m.heads?.emo?.label, m.heads?.subject?.label].join('|');
+function noteTags(m, final) {
+  const now = performance.now();
+  (m.words || []).forEach((w, i) => {
+    const k = `${m.utterance}:${i}`;
+    if (wordText.get(k) !== w.word) return;   // the word changed under us: not the one first seen
+    const lab = w.tag && !/toxic/.test(w.tag) ? w.tag : '';   // toxicity is hidden on the page by default
+    if (final && shown.has(k) && shown.get(k) !== lab) finalFlips++;
+    if (!final && lab && !firstTag.has(k)) firstTag.set(k, now);
+    if (shown.has(k) && shown.get(k) !== lab) {
+      flips.set(k, (flips.get(k) || 0) + 1);
+      if (stableAt.has(k)) flipsAfterStable.set(k, (flipsAfterStable.get(k) || 0) + 1);
+    }
+    shown.set(k, lab);
+    if (!final && w.stable && !stableAt.has(k)) stableAt.set(k, now);
+    if (final && lab && !firstTag.has(k)) firstTag.set(k, now);
+  });
+  const seq = chipSeq.get(m.utterance) || [];
+  const c = chipKey(m);
+  if (!seq.length || seq[seq.length - 1] !== c) seq.push(c);
+  chipSeq.set(m.utterance, seq);
+}
+function notePartial(m) {
+  const now = performance.now();
+  (m.words || []).forEach((w, i) => {
+    const k = `${m.utterance}:${i}`;
+    if (wordText.get(k) !== w.word) { wordText.set(k, w.word); wordSeen.set(k, now); firstTag.delete(k); shown.delete(k); stableAt.delete(k); }
+  });
+}
 let lives = 0, partials = 0, stats = null, created = null, firstPartialMs = null, t0 = 0;
 const wallAtSample = (s) => { for (const [n, t] of sentAt) if (n >= s) return t; return sentAt.length ? sentAt[sentAt.length - 1][1] : 0; };
 
 ws.onmessage = (ev) => {
   const m = JSON.parse(ev.data);
   if (m.type === 'session.created') { created = m; start(); }
-  else if (m.type === 'transcript.partial') { partials++; if (firstPartialMs === null) firstPartialMs = performance.now() - t0; if (!quiet) console.log(`  partial ${m.utterance}: ${m.text}`); }
+  else if (m.type === 'transcript.partial_tags') { ptags++; ptagMs.push(m.ms); noteTags(m, false); }
+  else if (m.type === 'transcript.partial') { partials++; notePartial(m); if (firstPartialMs === null) firstPartialMs = performance.now() - t0; if (!quiet) console.log(`  partial ${m.utterance}: ${m.text}`); }
   else if (m.type === 'transcript.live') { lives++; if (!quiet && m.hindi) console.log(`  live ${m.utterance}: [${m.hindi.stable}] ${m.hindi.text}`); }
   else if (m.type === 'transcript.final') {
     const l = performance.now() - wallAtSample(Math.round(m.end * 16000));
     lat.push(l); finals.push(m); stats = m.stats;
+    notePartial(m);   // words the partials never showed count from now
+    noteTags(m, true);
     const v = lastVoiced(m.start, m.end + 0.5);
     if (v > 0) latSpeech.push(performance.now() - wallAtSample(v));
     console.log(`FINAL ${m.utterance} [${m.start.toFixed(2)}-${m.end.toFixed(2)}] eou ${l.toFixed(0)} ms (tags+hindi ${m.ms} ms): ${m.text}`);
@@ -74,6 +112,31 @@ ws.onmessage = (ev) => {
   else if (m.type === 'session.closed') { stats = m.stats; }
   else if (m.type === 'error') console.log('ERROR', m.message);
 };
+function liveTagSummary() {
+  const tagLat = [], stLat = [];
+  let tagged = 0, onlyAtFinal = 0;
+  for (const f of finals) (f.words || []).forEach((w, i) => {
+    const k = `${f.utterance}:${i}`;
+    if (!w.tag || /toxic/.test(w.tag)) return;
+    tagged++;
+    if (firstTag.has(k) && wordSeen.has(k)) tagLat.push(firstTag.get(k) - wordSeen.get(k));
+    if (stableAt.has(k) && wordSeen.has(k)) stLat.push(stableAt.get(k) - wordSeen.get(k));
+  });
+  const words = finals.reduce((a, f) => a + (f.words || []).length, 0);
+  const sum = (m) => [...m.values()].reduce((a, b) => a + b, 0);
+  const med = (a) => { const b = [...a].sort((x, y) => x - y); return b.length ? Math.round(b[Math.floor(b.length / 2)]) : null; };
+  const chips = [...chipSeq.values()].map((q) => q.length - 1);
+  return {
+    updates: ptags, update_ms_mean: ptagMs.length ? +(ptagMs.reduce((a, b) => a + b, 0) / ptagMs.length).toFixed(1) : null,
+    tagged_words: tagged, words,
+    word_to_tag_ms_median: med(tagLat), word_to_tag_ms_mean: tagLat.length ? Math.round(tagLat.reduce((a, b) => a + b, 0) / tagLat.length) : null,
+    tagged_words_first_shown_live: tagLat.length,
+    word_to_stable_ms_median: med(stLat),
+    flicker_changes_per_word: +(sum(flips) / Math.max(1, words)).toFixed(3),
+    words_with_a_change: flips.size, changes_at_final: finalFlips, changes_after_stable: sum(flipsAfterStable),
+    chip_changes_per_utt: chips.length ? +(chips.reduce((a, b) => a + b, 0) / chips.length).toFixed(2) : null,
+  };
+}
 ws.onclose = () => {
   const mean = lat.length ? lat.reduce((a, b) => a + b, 0) / lat.length : 0;
   const sorted = [...lat].sort((a, b) => a - b);
@@ -85,6 +148,7 @@ ws.onclose = () => {
     eou_ms_mean: Math.round(mean), eou_ms_median: Math.round(sorted[Math.floor(sorted.length / 2)] ?? 0), eou_ms_max: Math.round(sorted[sorted.length - 1] ?? 0),
     eou_speech_ms_mean: latSpeech.length ? Math.round(latSpeech.reduce((a, b) => a + b, 0) / latSpeech.length) : null,
     eou_speech_ms_max: latSpeech.length ? Math.round(Math.max(...latSpeech)) : null,
+    live_tags: liveTagSummary(),
     first_partial_ms: firstPartialMs === null ? null : Math.round(firstPartialMs),
   }));
 };

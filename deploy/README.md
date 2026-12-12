@@ -82,6 +82,10 @@ node deploy/demo/stream_wav.mjs examples/example_synth.wav --url ws://127.0.0.1:
   without a new word; then the tag layer, the names linker and the Hindi head run on it. `transcript.partial` carries
   the words so far; `transcript.final` carries the words with times and inline tags, `tags`, `intent`, `act`,
   `names`, `events`, `heads` (every utterance head: emotion, topic, role, ...) and `hindi`.
+- **Tags as it happens**: `transcript.partial_tags` runs the tag layer and linker on the open utterance's streamed
+  frames and words every chunk at `70,6` (every 400 ms at `70,1`; `partial_tags_ms`): per-word tags and spans with
+  `stable` (same label for 2 consecutive updates, or the word ended 1 s before the live edge), name links, and the
+  utterance heads (intent, act, emotion, topic), tentative until the final. About 11 ms per update on the Mac below.
 - **Hindi**: `hindi=final` (default) translates each final utterance (beam 4). `hindi=live` also re-translates the
   open utterance every `hindi_every` s (1.0, greedy) and sends `transcript.live` with `hindi.text` and `hindi.stable`,
   the prefix two consecutive re-translations agreed on (local agreement 2); the stable part only grows, and the final

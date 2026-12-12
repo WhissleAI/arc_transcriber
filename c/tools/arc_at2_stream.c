@@ -23,7 +23,7 @@ static double now(void) {
 }
 
 typedef struct {
-  int finals, lives, partials, tags, names_linked, hindi;
+  int finals, lives, partials, tags, names_linked, hindi, tag_updates;
   double eou_sum, eou_max;   /* audio s between the last word's end and the FINAL, plus its compute */
   double fin_ms_sum;
   int quiet;
@@ -40,6 +40,10 @@ static void on_out(const arc_at2_stream_out* o, void* user) {
   if (o->kind == ARC_AT2_OUT_LIVE) {
     s->lives++;
     if (!s->quiet) printf("  live    %d [%.2f] %.0f ms  hi: [%s] %s\n", o->id, o->audio_s, o->ms, o->hindi_stable ? o->hindi_stable : "", o->hindi ? o->hindi : "");
+    return;
+  }
+  if (o->kind == ARC_AT2_OUT_TAGS) {   /* tags as it happens on the open utterance */
+    s->tag_updates++;
     return;
   }
   s->finals++;
@@ -177,9 +181,9 @@ int main(int argc, char** argv) {
   arc_at2_stream_stats(s, &cs, &as);
   arc_at2_stream_close(s);
   printf("{\"audio_s\": %.2f, \"wall_s\": %.2f, \"rtf\": %.3f, \"rtfx\": %.2f, \"threads\": %d, \"lookahead\": \"%s\", "
-         "\"finals\": %d, \"partials\": %d, \"lives\": %d, \"tags\": %d, \"names_linked\": %d, \"hindi\": %d, "
+         "\"finals\": %d, \"partials\": %d, \"lives\": %d, \"tag_updates\": %d, \"tags\": %d, \"names_linked\": %d, \"hindi\": %d, "
          "\"eou_mean_s\": %.3f, \"eou_max_s\": %.3f, \"final_ms_mean\": %.1f}\n",
-         as, wall, wall / as, as / wall, threads, look, st.finals, st.partials, st.lives, st.tags, st.names_linked, st.hindi,
+         as, wall, wall / as, as / wall, threads, look, st.finals, st.partials, st.lives, st.tag_updates, st.tags, st.names_linked, st.hindi,
          st.finals ? st.eou_sum / st.finals : 0, st.eou_max, st.finals ? st.fin_ms_sum / st.finals : 0);
   int rc = 0;
   if (check) {   /* the same clip as one utterance both ways: identical words */

@@ -199,7 +199,8 @@ static void add_query_opts(const http_req* r, cJSON* o) {
   static const char* K[] = {"model", "prompt", "names", "response_format", "language", "domain", "events", "words", "trunk",
                             "numbers", "link_names", "one_utterance", "beams", "terms", "topic", "tags", "tagger_domain",
                             "sample_rate", "channels", "partials", "frames", "delay_ms", "lm_weight",
-                            /* Arc Transcriber v2 */ "lookahead", "hindi", "hindi_every", "hindi_beam", "endpoint_ms", "live_tags", NULL};
+                            /* Arc Transcriber v2 */ "lookahead", "hindi", "hindi_every", "hindi_beam", "endpoint_ms", "live_tags",
+                            "partial_tags_ms", NULL};
   char v[4096];
   for (int i = 0; K[i]; ++i)
     if (http_query(r, K[i], v, sizeof v)) opt_set_str(o, K[i], v);
@@ -1688,6 +1689,36 @@ static void at2_on_stream(const arc_at2_stream_out* out, void* user) {
     add_num(o, "start", out->start, 3);
     add_num(o, "end", out->end, 3);
     cJSON_AddItemToObject(o, "words", at2_words_plain(out->words, out->n_words));
+  } else if (out->kind == ARC_AT2_OUT_TAGS) {
+    /* tags as it happens: the tag layer on the open utterance's words and streamed frames so far */
+    cJSON_AddStringToObject(o, "type", "transcript.partial_tags");
+    cJSON_AddNumberToObject(o, "utterance", out->id);
+    if (out->r && out->r->n_utts) {
+      cJSON* u = at2_utt_json(out->r, 0, -1);
+      cJSON_DeleteItemFromObjectCaseSensitive(u, "hindi");
+      cJSON_DeleteItemFromObjectCaseSensitive(u, "events");
+      /* stability: per word, and per span (every word of it stable) */
+      cJSON* ws = cJSON_GetObjectItemCaseSensitive(u, "words");
+      int nw = cJSON_GetArraySize(ws);
+      for (int k = 0; k < nw; ++k)
+        cJSON_AddBoolToObject(cJSON_GetArrayItem(ws, k), "stable", out->stable && k < out->n_words ? out->stable[k] : 0);
+      cJSON* tg;
+      cJSON_ArrayForEach(tg, cJSON_GetObjectItemCaseSensitive(u, "tags")) {
+        int a = cJSON_GetObjectItemCaseSensitive(tg, "word_begin")->valueint, b = cJSON_GetObjectItemCaseSensitive(tg, "word_end")->valueint;
+        int st = out->stable != NULL;
+        for (int k = a; k < b && st; ++k) st = k < out->n_words && out->stable[k];
+        cJSON_AddBoolToObject(tg, "stable", st);
+      }
+      cJSON* it = u->child;
+      while (it) {
+        cJSON* next = it->next;
+        cJSON_AddItemToObject(o, it->string, cJSON_DetachItemViaPointer(u, it));
+        it = next;
+      }
+      cJSON_Delete(u);
+    }
+    cJSON_AddBoolToObject(o, "heads_tentative", 1);
+    add_num(o, "ms", out->ms, 1);
   } else if (out->kind == ARC_AT2_OUT_LIVE) {
     cJSON_AddStringToObject(o, "type", "transcript.live");
     cJSON_AddNumberToObject(o, "utterance", out->id);
@@ -1727,7 +1758,7 @@ static void at2_on_stream(const arc_at2_stream_out* out, void* user) {
     add_num(o, "ms", out->ms, 1);
   }
   add_num(o, "audio_s", out->audio_s, 3);
-  if (out->kind != ARC_AT2_OUT_PARTIAL) at2_stats(c, o);
+  if (out->kind == ARC_AT2_OUT_FINAL || out->kind == ARC_AT2_OUT_LIVE) at2_stats(c, o);
   ws_obj(c->fd, o);
 }
 
@@ -1796,6 +1827,7 @@ static void handle_realtime_at2(http_req* r) {
                               .hindi_beam = opt_int(q, "hindi_beam", 0),
                               .live_every_s = every ? (float)atof(every) : 1.0f,
                               .live_tags = opt_bool(q, "live_tags", 0),
+                              .tags_every_ms = opt_int(q, "partial_tags_ms", 0),
                               .no_names = !opt_bool(q, "link_names", 1),
                               .no_events = !opt_bool(q, "events", 1),
                               .on_output = at2_on_stream,

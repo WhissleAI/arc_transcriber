@@ -531,11 +531,31 @@ struct arc_at2_stream {
   char** comm;
   double compute_ms;
   int finished;
+  /* TAGS records: cadence and per-word stability (label and word text of the last update, consecutive count) */
+  float tags_every_s;
+  double next_tags;
+  int tags_frames;        /* encoder frames at the last TAGS update */
+  char** wl;
+  char** wt;
+  int* wc;
+  unsigned char* stab;
+  int n_wl;
 };
 
 static void free_strs(char** v, int n) {
   for (int i = 0; i < n; ++i) arc_free(v[i]);
   arc_free(v);
+}
+
+static void stab_reset(arc_at2_stream* s) {
+  free_strs(s->wl, s->n_wl);
+  free_strs(s->wt, s->n_wl);
+  arc_free(s->wc);
+  arc_free(s->stab);
+  s->wl = s->wt = NULL;
+  s->wc = NULL;
+  s->stab = NULL;
+  s->n_wl = 0;
 }
 
 static void la_reset(arc_at2_stream* s) {
@@ -623,7 +643,8 @@ static arc_result* tag_open(arc_at2_stream* s, const uwords* u, int hb) {
 static void emit(arc_at2_stream* s, int kind, const uwords* u, const arc_result* r, const char* hi, const char* st, float ms) {
   if (!s->c.on_output) return;
   arc_at2_stream_out o = {.kind = kind, .id = s->utt, .text = u->text, .words = u->ew, .n_words = u->n, .r = r,
-                          .hindi = hi, .hindi_stable = st, .audio_s = (float)arc_at2_asr_stream_audio_s(s->as), .ms = ms};
+                          .hindi = hi, .hindi_stable = st, .audio_s = (float)arc_at2_asr_stream_audio_s(s->as), .ms = ms,
+                          .stable = kind == ARC_AT2_OUT_TAGS ? s->stab : NULL};
   if (u->n) o.start = u->w[0].start, o.end = u->w[u->n - 1].end;
   s->c.on_output(&o, s->c.user);
 }
@@ -649,7 +670,32 @@ static void finalize(arc_at2_stream* s) {
   uw_free(&u);
   s->tok0 = s->seen = n_tok;
   la_reset(s);
+  stab_reset(s);
+  s->tags_frames = 0;
   arc_at2_asr_stream_trim(s->as, flast - AT2S_LEAD - 1, n_tok);
+}
+
+/* TAGS: per-word stability against the previous update, then the record */
+static void tags_emit(arc_at2_stream* s, const uwords* u, const arc_result* r, float ms) {
+  if (!r || !r->n_utts) return;
+  const arc_utt* ut = &r->utts[0];
+  int n = ut->n_words < u->n ? ut->n_words : u->n;
+  double edge = arc_at2_asr_stream_audio_s(s->as);
+  char** wl = arc_calloc(sizeof(char*) * (size_t)(n + 1));
+  char** wt = arc_calloc(sizeof(char*) * (size_t)(n + 1));
+  int* wc = arc_calloc(sizeof(int) * (size_t)(n + 1));
+  unsigned char* st = arc_calloc((size_t)n + 1);
+  for (int i = 0; i < n; ++i) {
+    const char* lab = ut->words[i].tag ? ut->words[i].tag : "";
+    int same = i < s->n_wl && !strcmp(s->wt[i], u->w[i].text) && !strcmp(s->wl[i], lab);
+    wc[i] = same ? s->wc[i] + 1 : 1;
+    wl[i] = arc_strdup(lab);
+    wt[i] = arc_strdup(u->w[i].text);
+    st[i] = wc[i] >= 2 || u->w[i].end <= edge - 1.0;
+  }
+  stab_reset(s);
+  s->wl = wl, s->wt = wt, s->wc = wc, s->stab = st, s->n_wl = n;
+  emit(s, ARC_AT2_OUT_TAGS, u, r, NULL, NULL, ms);
 }
 
 static void live(arc_at2_stream* s, const uwords* u) {
@@ -682,6 +728,11 @@ static void live(arc_at2_stream* s, const uwords* u) {
     stable = join_strs(s->comm, s->n_comm);
   }
   emit(s, ARC_AT2_OUT_LIVE, u, r, hi, stable, ms);
+  if (s->tags_every_s >= 0) {   /* the same read-out serves as this push's TAGS update */
+    tags_emit(s, u, r, ms);
+    s->tags_frames = arc_at2_asr_stream_frames(s->as);
+    s->next_tags = arc_at2_asr_stream_audio_s(s->as) + s->tags_every_s;
+  }
   arc_free(stable);
   arc_result_free(r);
 }
@@ -723,10 +774,22 @@ static void after_push(arc_at2_stream* s) {
   }
   int ep = (s->c.endpoint_ms + 79) / 80;
   int closes = (T - 1 - flast) >= ep || (T - ffirst) * 0.08f >= s->c.max_utt_s;
+  int did_live = 0;
   if (!closes && (s->c.hindi == ARC_AT2_HINDI_LIVE || s->c.live_tags) && now >= s->next_live) {
     if (!have_u) uw_get(s, &u), have_u = 1;
-    if (u.n) live(s, &u);
+    if (u.n) live(s, &u), did_live = 1;
     s->next_live = now + s->c.live_every_s;
+  }
+  if (!closes && !did_live && s->tags_every_s >= 0 && T > s->tags_frames && now + 1e-6 >= s->next_tags) {
+    if (!have_u) uw_get(s, &u), have_u = 1;
+    if (u.n) {
+      double t = arc_time_ms();
+      arc_result* r = tag_open(s, &u, -1);
+      tags_emit(s, &u, r, (float)(arc_time_ms() - t));
+      arc_result_free(r);
+    }
+    s->tags_frames = T;
+    s->next_tags = now + s->tags_every_s;
   }
   if (have_u) uw_free(&u);
   if (closes) finalize(s);
@@ -746,6 +809,8 @@ arc_at2_stream* arc_at2_stream_open(arc_at2* m, const arc_at2_stream_config* c) 
   if (s->c.endpoint_ms <= 0) s->c.endpoint_ms = 640;
   if (s->c.max_utt_s <= 0) s->c.max_utt_s = 25;
   if (s->c.live_every_s <= 0) s->c.live_every_s = 1.0f;
+  s->tags_every_s = s->c.tags_every_ms < 0 ? -1.0f : s->c.tags_every_ms > 0 ? s->c.tags_every_ms / 1000.0f
+                                                    : (!strcmp(la, "70,1") ? 0.4f : 0.0f);
   s->m = m;
   if (!(s->as = arc_at2_asr_stream_open(a))) {
     arc_free(s);
@@ -815,5 +880,6 @@ void arc_at2_stream_close(arc_at2_stream* s) {
   arc_at2_asr_stream_close(s->as);
 #endif
   la_reset(s);
+  stab_reset(s);
   arc_free(s);
 }

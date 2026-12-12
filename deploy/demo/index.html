@@ -50,6 +50,7 @@
     <div id="empty" class="empty big">Press <b>Start mic</b> and speak, or stream a sample. The browser asks for the microphone; audio stays on this machine.</div>
     <div id="utts"></div>
     <div id="live" class="utt live" hidden>
+      <div class="meta" id="liveMeta"><span class="note">live</span> <span id="liveChips"></span></div>
       <div class="words" id="liveWords"></div>
       <div class="hindi" id="liveHindi"></div>
     </div>
@@ -70,7 +71,7 @@
     <div class="legend">
       <span class="t t-person">person</span><span class="t t-org">organization</span><span class="t t-place">place</span>
       <span class="t t-ent">other entity</span><span class="t t-num">number</span><span class="t t-pii">contact / PII</span>
-      <span class="t t-tox">toxicity</span><span class="t t-claim">claim</span><span class="lnk">linked name</span>
+      <span class="t t-tox">toxicity</span><span class="t t-claim">claim</span><span class="lnk">linked name</span><span class="t t-person tent">faded = tentative</span>
     </div>
     <p class="note">Tags are the model's own read-out. They are best on natural speech; short, typed or out-of-domain text tags are weaker. The toxicity head over-fires, so it is hidden unless switched on.</p>
     <h3>Last utterance heads</h3>

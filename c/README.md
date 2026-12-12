@@ -263,6 +263,7 @@ arc_at2_stream_close(s);
 |---|---|
 | `ARC_AT2_OUT_PARTIAL` | the open utterance's words so far (RNNT words are not revised; only the last can grow) |
 | `ARC_AT2_OUT_LIVE` | every `live_every_s` of audio (hindi = LIVE or `live_tags`): provisional tags and names on the words so far; a greedy re-translation and its stable prefix (local agreement of two consecutive updates, never retracted) |
+| `ARC_AT2_OUT_TAGS` | every chunk at 70,6 (400 ms at 70,1; `tags_every_ms`): tags, names and heads on the open utterance's words and frames so far, with per-word `stable` (same label for 2 consecutive updates, or ended >= 1 s before the live edge) |
 | `ARC_AT2_OUT_FINAL` | the utterance's `arc_result` (words, tags, heads, names, `arc_utt_hindi`), beam-4 Hindi |
 
 ```bash

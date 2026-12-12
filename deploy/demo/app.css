@@ -45,8 +45,12 @@ aside h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .5px; col
 .utt { padding: 10px 0; border-bottom: 1px solid var(--soft); }
 .utt .meta { font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 2px; }
 .words { font-size: 16px; line-height: 1.9; }
-.live .words { color: var(--faint); }
-.live .words .t { opacity: .75; }
+.live .words { color: var(--muted); }
+.live .meta { min-height: 22px; }
+.live .hindi { min-height: 26px; }
+.t, .link, .chip { transition: opacity .25s, background-color .25s; }
+.t.tent, .link.tent { opacity: .45; }
+.chip.tent { opacity: .6; font-style: italic; }
 .t { border-radius: 4px; padding: 1px 3px; margin: 0 -1px; position: relative; }
 .t small { font-size: 9px; text-transform: uppercase; letter-spacing: .3px; margin-left: 3px; opacity: .8; vertical-align: 1px; }
 .t-person { background: var(--person); color: var(--person-ink); }

@@ -38,7 +38,7 @@ function renderWords(words, tags, nameRecs) {
     for (let i = a; i <= Math.min(b, n - 1); i++) if (covered[i]) free = false;
     if (!free) continue;
     for (let i = a; i <= Math.min(b, n - 1); i++) covered[i] = true;
-    open[a] = { end: Math.min(b, n - 1), tag: t.tag };
+    open[a] = { end: Math.min(b, n - 1), tag: t.tag, tent: t.stable === false };
   }
   // names by time overlap: the word range of each record
   const nameAt = new Array(n).fill(null);
@@ -57,8 +57,8 @@ function renderWords(words, tags, nameRecs) {
       const nm = nameAt[i];
       const inner = words.slice(i, sp.end + 1).map((w) => esc(w.word)).join(' ');
       const linked = nm && nm.rec.entity;
-      html += `<span class="t ${tagClass(sp.tag)}${linked ? ' lnk' : ''}" title="${esc(sp.tag)}">${inner}<small>${esc(short(sp.tag))}</small></span>`;
-      if (nm) html += linkBadge(nm.rec);
+      html += `<span class="t ${tagClass(sp.tag)}${linked ? ' lnk' : ''}${sp.tent ? ' tent' : ''}" title="${esc(sp.tag)}${sp.tent ? ' (tentative)' : ''}">${inner}<small>${esc(short(sp.tag))}</small></span>`;
+      if (nm) html += linkBadge(nm.rec, sp.tent);
       i = sp.end + 1;
     } else {
       const nm = nameAt[i];
@@ -70,20 +70,20 @@ function renderWords(words, tags, nameRecs) {
   }
   return html;
 }
-function linkBadge(r) {
-  if (r.entity) return `<span class="link" title="${esc(r.state)}${r.via ? ' via ' + esc(r.via) : ''}${r.p != null ? ' p=' + r.p : ''}">&rarr; ${esc(r.entity)}</span>`;
+function linkBadge(r, tent) {
+  if (r.entity) return `<span class="link${tent ? ' tent' : ''}" title="${esc(r.state)}${r.via ? ' via ' + esc(r.via) : ''}${r.p != null ? ' p=' + r.p : ''}">&rarr; ${esc(r.entity)}</span>`;
   return names ? `<span class="link nil" title="${esc(r.state)}">not in list</span>` : '';
 }
 // "intent2.calendar.event_cancel" -> "calendar event cancel", "content.subject.sports" -> "sports"
 const pretty = (l) => String(l ?? '').replace(/^intent2\.|^content\.subject\.|^act\./, '').replace(/[._]/g, ' ');
-function chips(m) {
+function chips(m, tentative) {
   const h = m.heads || {};
   let s = '';
   if (m.intent) s += `<span class="chip intent" title="intent2 p=${m.intent.p}">intent <b>${esc(pretty(m.intent.label))}</b></span>`;
   if (m.act && m.act.label !== '<none>') s += `<span class="chip act" title="p=${m.act.p}">act <b>${esc(pretty(m.act.label))}</b></span>`;
   if (h.emo) s += `<span class="chip emo" title="p=${h.emo.p}">emotion <b>${esc(pretty(h.emo.label))}</b></span>`;
   if (h.subject) s += `<span class="chip" title="p=${h.subject.p}">topic <b>${esc(pretty(h.subject.label))}</b></span>`;
-  return s;
+  return tentative ? s.replace(/class="chip/g, 'class="chip tent') : s;
 }
 function headsPanel(m) {
   const h = m.heads || {};
@@ -114,9 +114,14 @@ function onMessage(ev) {
       const hit = sent.find(([s]) => s >= endSample);
       if (hit) $('first').textContent = `${Math.round(performance.now() - hit[1])} ms`;
     }
+    if (!liveTags || liveTags.utterance !== m.utterance) liveTags = null;
+    curWords = m.words;
     showLive(m.words, null, null);
+  } else if (m.type === 'transcript.partial_tags') {
+    liveTags = m;
+    showLive(curWords, null, null);
   } else if (m.type === 'transcript.live') {
-    showLive(m.words, m.tags, m.names, m.hindi);
+    showLive(curWords, null, null, m.hindi);
     stats(m.stats);
   } else if (m.type === 'transcript.final') {
     addFinal(m);
@@ -129,11 +134,27 @@ function onMessage(ev) {
     console.warn('server:', m.message);
   }
 }
-let liveHindi = null;
-function showLive(words, tags, nameRecs, hindi) {
+let liveHindi = null, liveTags = null, curWords = [];
+// the open utterance: its words so far with the latest live tags laid over the words they still match (the last word
+// can still grow); tags faded until stable, chips tentative until the final
+function showLive(words, _tags, _names, hindi) {
+  words = words || [];
   $('empty').hidden = true;
-  $('live').hidden = !words || !words.length;
-  $('liveWords').innerHTML = renderWords(words || [], tags, nameRecs);
+  $('live').hidden = !words.length;
+  let tags = [], nameRecs = [];
+  if (liveTags) {
+    const lw = liveTags.words || [];
+    let ok = 0;
+    while (ok < words.length && ok < lw.length && lw[ok].word === words[ok].word) ok++;
+    tags = (liveTags.tags || []).filter((t) => t.word_end <= ok);
+    nameRecs = (liveTags.names || []).filter((r) => tags.some((t) => words[t.word_begin] && Math.abs(words[t.word_begin].start - r.start) < 0.05));
+    for (const r of nameRecs) {
+      const t = tags.find((t) => words[t.word_begin] && Math.abs(words[t.word_begin].start - r.start) < 0.05);
+      if (t && t.stable === false) r._tent = true;
+    }
+    $('liveChips').innerHTML = chips(liveTags, true);
+  } else $('liveChips').innerHTML = '';
+  $('liveWords').innerHTML = renderWords(words, tags, nameRecs);
   if (hindi) liveHindi = hindi;
   if (liveHindi) {
     const st = liveHindi.stable || '', full = liveHindi.text || '';
@@ -145,6 +166,9 @@ function addFinal(m) {
   $('empty').hidden = true;
   $('live').hidden = true;
   liveHindi = null;
+  liveTags = null;
+  curWords = [];
+  $('liveChips').innerHTML = '';
   $('liveHindi').innerHTML = '';
   const endSample = Math.round(m.end * 16000);
   let tSent = null;
