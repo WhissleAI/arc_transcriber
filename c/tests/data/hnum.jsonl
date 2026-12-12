@@ -1,0 +1,132 @@
+{"words": ["it", "was", "two", "thousand", "two", "hundred", "fifty", "five", "dollars"], "gate": null, "out": ["it", "was", "$", "dollars"], "restore": ["2255"]}
+{"words": ["it", "was", "two", "thousand", "two", "hundred", "fifty", "five", "dollars"], "gate": ["entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count"], "out": ["it", "was", "$", "dollars"], "restore": ["2255"]}
+{"words": ["it", "was", "two", "thousand", "two", "hundred", "fifty", "five", "dollars"], "gate": ["entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock"], "out": ["it", "was", "$", "dollars"], "restore": ["2255"]}
+{"words": ["it", "was", "two", "thousand", "two", "hundred", "fifty", "five", "dollars"], "gate": ["entity.number.money", "entity.number.money", "", "entity.number.money", "entity.number.time_of_day", "entity.number.money", "entity.number.money", "entity.number.money", "entity.number.money"], "out": ["it", "was", "$", "dollars"], "restore": ["2255"]}
+{"words": ["one", "point", "five", "billion", "users"], "gate": null, "out": ["$", "users"], "restore": ["150 करोड़"]}
+{"words": ["one", "point", "five", "billion", "users"], "gate": ["entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count"], "out": ["$", "users"], "restore": ["150 करोड़"]}
+{"words": ["one", "point", "five", "billion", "users"], "gate": ["entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock"], "out": ["$", "users"], "restore": ["150 करोड़"]}
+{"words": ["one", "point", "five", "billion", "users"], "gate": ["entity.number.money", "entity.number.time_of_day", "", "entity.number.time_of_day", ""], "out": ["$", "users"], "restore": ["150 करोड़"]}
+{"words": ["at", "eight", "thirty", "pm"], "gate": null, "out": ["at", "$", "pm"], "restore": ["830"]}
+{"words": ["at", "eight", "thirty", "pm"], "gate": ["entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count"], "out": ["at", "$", "pm"], "restore": ["830"]}
+{"words": ["at", "eight", "thirty", "pm"], "gate": ["entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock"], "out": ["at", "$", "pm"], "restore": ["8:30"]}
+{"words": ["at", "eight", "thirty", "pm"], "gate": ["entity.number.money", "", "", "entity.number.time_of_day"], "out": ["at", "eight", "thirty", "pm"], "restore": []}
+{"words": ["eighteen", "thousand", "nine", "hundred", "sixty", "eight", "million"], "gate": null, "out": ["$"], "restore": ["1896.8 करोड़"]}
+{"words": ["eighteen", "thousand", "nine", "hundred", "sixty", "eight", "million"], "gate": ["entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count"], "out": ["$"], "restore": ["1896.8 करोड़"]}
+{"words": ["eighteen", "thousand", "nine", "hundred", "sixty", "eight", "million"], "gate": ["entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock"], "out": ["$"], "restore": ["1896.8 करोड़"]}
+{"words": ["eighteen", "thousand", "nine", "hundred", "sixty", "eight", "million"], "gate": ["entity.number.money", "entity.number.time_of_day", "entity.number.time_of_day", "entity.number.time_of_day", "", "entity.number.money", ""], "out": ["$"], "restore": ["1896.8 करोड़"]}
+{"words": ["nineteen", "ninety", "nine"], "gate": null, "out": ["$"], "restore": ["1999"]}
+{"words": ["nineteen", "ninety", "nine"], "gate": ["entity.number.count", "entity.number.count", "entity.number.count"], "out": ["$"], "restore": ["1999"]}
+{"words": ["nineteen", "ninety", "nine"], "gate": ["entity.number.clock", "entity.number.clock", "entity.number.clock"], "out": ["$"], "restore": ["1999"]}
+{"words": ["nineteen", "ninety", "nine"], "gate": ["entity.number.time_of_day", "", "entity.number.time_of_day"], "out": ["$"], "restore": ["1999"]}
+{"words": ["twenty-five", "percent,", "and", "forty", "two."], "gate": null, "out": ["$", "percent,", "and", "£."], "restore": ["25", "42"]}
+{"words": ["twenty-five", "percent,", "and", "forty", "two."], "gate": ["entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count"], "out": ["$", "percent,", "and", "£."], "restore": ["25", "42"]}
+{"words": ["twenty-five", "percent,", "and", "forty", "two."], "gate": ["entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock"], "out": ["$", "percent,", "and", "£."], "restore": ["25", "42"]}
+{"words": ["twenty-five", "percent,", "and", "forty", "two."], "gate": ["entity.number.money", "entity.number.money", "entity.number.time_of_day", "", "entity.number.money"], "out": ["$", "percent,", "and", "£."], "restore": ["25", "42"]}
+{"words": ["the", "fifty", "ninth", "street"], "gate": null, "out": ["the", "fifty", "ninth", "street"], "restore": []}
+{"words": ["the", "fifty", "ninth", "street"], "gate": ["entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count"], "out": ["the", "fifty", "ninth", "street"], "restore": []}
+{"words": ["the", "fifty", "ninth", "street"], "gate": ["entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock"], "out": ["the", "fifty", "ninth", "street"], "restore": []}
+{"words": ["the", "fifty", "ninth", "street"], "gate": ["entity.number.money", "entity.number.money", "entity.number.time_of_day", "entity.number.time_of_day"], "out": ["the", "fifty", "ninth", "street"], "restore": []}
+{"words": ["a", "hundred", "and", "twenty", "three"], "gate": null, "out": ["a", "hundred", "and", "twenty", "three"], "restore": []}
+{"words": ["a", "hundred", "and", "twenty", "three"], "gate": ["entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count"], "out": ["a", "hundred", "and", "twenty", "three"], "restore": []}
+{"words": ["a", "hundred", "and", "twenty", "three"], "gate": ["entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock"], "out": ["a", "hundred", "and", "twenty", "three"], "restore": []}
+{"words": ["a", "hundred", "and", "twenty", "three"], "gate": ["", "entity.number.time_of_day", "entity.number.money", "entity.number.money", "entity.number.time_of_day"], "out": ["a", "hundred", "and", "twenty", "three"], "restore": []}
+{"words": ["three", "point", "one", "four"], "gate": null, "out": ["$"], "restore": ["3.14"]}
+{"words": ["three", "point", "one", "four"], "gate": ["entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count"], "out": ["$"], "restore": ["3.14"]}
+{"words": ["three", "point", "one", "four"], "gate": ["entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock"], "out": ["$"], "restore": ["3.14"]}
+{"words": ["three", "point", "one", "four"], "gate": ["entity.number.money", "", "entity.number.time_of_day", ""], "out": ["$"], "restore": ["3.14"]}
+{"words": ["seven"], "gate": null, "out": ["seven"], "restore": []}
+{"words": ["seven"], "gate": ["entity.number.count"], "out": ["seven"], "restore": []}
+{"words": ["seven"], "gate": ["entity.number.clock"], "out": ["seven"], "restore": []}
+{"words": ["seven"], "gate": [""], "out": ["seven"], "restore": []}
+{"words": ["ninety", "nine", "thousand"], "gate": null, "out": ["$"], "restore": ["99000"]}
+{"words": ["ninety", "nine", "thousand"], "gate": ["entity.number.count", "entity.number.count", "entity.number.count"], "out": ["$"], "restore": ["99000"]}
+{"words": ["ninety", "nine", "thousand"], "gate": ["entity.number.clock", "entity.number.clock", "entity.number.clock"], "out": ["$"], "restore": ["99000"]}
+{"words": ["ninety", "nine", "thousand"], "gate": ["entity.number.time_of_day", "entity.number.money", "entity.number.time_of_day"], "out": ["$"], "restore": ["99000"]}
+{"words": ["two", "hundred", "thousand", "and", "five"], "gate": null, "out": ["$"], "restore": ["2 लाख"]}
+{"words": ["two", "hundred", "thousand", "and", "five"], "gate": ["entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count"], "out": ["$"], "restore": ["2 लाख"]}
+{"words": ["two", "hundred", "thousand", "and", "five"], "gate": ["entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock"], "out": ["$"], "restore": ["2 लाख"]}
+{"words": ["two", "hundred", "thousand", "and", "five"], "gate": ["entity.number.time_of_day", "entity.number.time_of_day", "", "entity.number.time_of_day", "entity.number.money"], "out": ["$"], "restore": ["2 लाख"]}
+{"words": ["zero", "zero", "seven"], "gate": null, "out": ["zero", "zero", "seven"], "restore": []}
+{"words": ["zero", "zero", "seven"], "gate": ["entity.number.count", "entity.number.count", "entity.number.count"], "out": ["zero", "zero", "seven"], "restore": []}
+{"words": ["zero", "zero", "seven"], "gate": ["entity.number.clock", "entity.number.clock", "entity.number.clock"], "out": ["zero", "zero", "seven"], "restore": []}
+{"words": ["zero", "zero", "seven"], "gate": ["entity.number.money", "", "entity.number.time_of_day"], "out": ["zero", "zero", "seven"], "restore": []}
+{"words": ["four", "five", "six", "seven"], "gate": null, "out": ["$"], "restore": ["4567"]}
+{"words": ["four", "five", "six", "seven"], "gate": ["entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count"], "out": ["$"], "restore": ["4567"]}
+{"words": ["four", "five", "six", "seven"], "gate": ["entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock"], "out": ["$"], "restore": ["4567"]}
+{"words": ["four", "five", "six", "seven"], "gate": ["entity.number.money", "entity.number.time_of_day", "", ""], "out": ["$"], "restore": ["4567"]}
+{"words": ["twenty", "twenty-four"], "gate": null, "out": ["$"], "restore": ["2024"]}
+{"words": ["twenty", "twenty-four"], "gate": ["entity.number.count", "entity.number.count"], "out": ["$"], "restore": ["2024"]}
+{"words": ["twenty", "twenty-four"], "gate": ["entity.number.clock", "entity.number.clock"], "out": ["$"], "restore": ["20:24"]}
+{"words": ["twenty", "twenty-four"], "gate": ["entity.number.time_of_day", ""], "out": ["$"], "restore": ["20:24"]}
+{"words": ["point", "five"], "gate": null, "out": ["point", "five"], "restore": []}
+{"words": ["point", "five"], "gate": ["entity.number.count", "entity.number.count"], "out": ["point", "five"], "restore": []}
+{"words": ["point", "five"], "gate": ["entity.number.clock", "entity.number.clock"], "out": ["point", "five"], "restore": []}
+{"words": ["point", "five"], "gate": ["", ""], "out": ["point", "five"], "restore": []}
+{"words": ["one", "million", "two", "hundred", "thousand"], "gate": null, "out": ["$"], "restore": ["12 लाख"]}
+{"words": ["one", "million", "two", "hundred", "thousand"], "gate": ["entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count"], "out": ["$"], "restore": ["12 लाख"]}
+{"words": ["one", "million", "two", "hundred", "thousand"], "gate": ["entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock"], "out": ["$"], "restore": ["12 लाख"]}
+{"words": ["one", "million", "two", "hundred", "thousand"], "gate": ["entity.number.time_of_day", "entity.number.money", "", "", "entity.number.money"], "out": ["$"], "restore": ["12 लाख"]}
+{"words": ["five", "trillion"], "gate": null, "out": ["$"], "restore": ["5 लाख करोड़"]}
+{"words": ["five", "trillion"], "gate": ["entity.number.count", "entity.number.count"], "out": ["$"], "restore": ["5 लाख करोड़"]}
+{"words": ["five", "trillion"], "gate": ["entity.number.clock", "entity.number.clock"], "out": ["$"], "restore": ["5 लाख करोड़"]}
+{"words": ["five", "trillion"], "gate": ["entity.number.time_of_day", "entity.number.money"], "out": ["$"], "restore": ["5 लाख करोड़"]}
+{"words": ["eleven", "hundred"], "gate": null, "out": ["$"], "restore": ["1100"]}
+{"words": ["eleven", "hundred"], "gate": ["entity.number.count", "entity.number.count"], "out": ["$"], "restore": ["1100"]}
+{"words": ["eleven", "hundred"], "gate": ["entity.number.clock", "entity.number.clock"], "out": ["$"], "restore": ["1100"]}
+{"words": ["eleven", "hundred"], "gate": ["", "entity.number.money"], "out": ["$"], "restore": ["1100"]}
+{"words": ["thirty-"], "gate": null, "out": ["$-"], "restore": ["30"]}
+{"words": ["thirty-"], "gate": ["entity.number.count"], "out": ["$-"], "restore": ["30"]}
+{"words": ["thirty-"], "gate": ["entity.number.clock"], "out": ["$-"], "restore": ["30"]}
+{"words": ["thirty-"], "gate": ["entity.number.time_of_day"], "out": ["$-"], "restore": ["30"]}
+{"words": ["-five"], "gate": null, "out": ["-five"], "restore": []}
+{"words": ["-five"], "gate": ["entity.number.count"], "out": ["-five"], "restore": []}
+{"words": ["-five"], "gate": ["entity.number.clock"], "out": ["-five"], "restore": []}
+{"words": ["-five"], "gate": ["entity.number.money"], "out": ["-five"], "restore": []}
+{"words": ["(sixty)", "years"], "gate": null, "out": ["($)", "years"], "restore": ["60"]}
+{"words": ["(sixty)", "years"], "gate": ["entity.number.count", "entity.number.count"], "out": ["($)", "years"], "restore": ["60"]}
+{"words": ["(sixty)", "years"], "gate": ["entity.number.clock", "entity.number.clock"], "out": ["($)", "years"], "restore": ["60"]}
+{"words": ["(sixty)", "years"], "gate": ["entity.number.time_of_day", ""], "out": ["($)", "years"], "restore": ["60"]}
+{"words": ["revenue", "grew", "to", "three", "hundred", "forty", "five", "million", "dollars", "in", "twenty", "twenty", "three"], "gate": null, "out": ["revenue", "grew", "to", "$", "dollars", "in", "£"], "restore": ["34.5 करोड़", "2023"]}
+{"words": ["revenue", "grew", "to", "three", "hundred", "forty", "five", "million", "dollars", "in", "twenty", "twenty", "three"], "gate": ["entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count"], "out": ["revenue", "grew", "to", "$", "dollars", "in", "£"], "restore": ["34.5 करोड़", "2023"]}
+{"words": ["revenue", "grew", "to", "three", "hundred", "forty", "five", "million", "dollars", "in", "twenty", "twenty", "three"], "gate": ["entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock"], "out": ["revenue", "grew", "to", "$", "dollars", "in", "£"], "restore": ["34.5 करोड़", "20:23"]}
+{"words": ["revenue", "grew", "to", "three", "hundred", "forty", "five", "million", "dollars", "in", "twenty", "twenty", "three"], "gate": ["entity.number.time_of_day", "entity.number.money", "entity.number.time_of_day", "", "entity.number.time_of_day", "entity.number.time_of_day", "entity.number.time_of_day", "entity.number.money", "entity.number.money", "", "entity.number.time_of_day", "entity.number.money", "entity.number.money"], "out": ["revenue", "grew", "to", "$", "dollars", "in", "£"], "restore": ["34.5 करोड़", "20:23"]}
+{"words": ["we", "closed", "at", "nine", "fifteen,", "about", "twelve", "point", "five", "percent", "up"], "gate": null, "out": ["we", "closed", "at", "$,", "about", "£", "percent", "up"], "restore": ["915", "12.5"]}
+{"words": ["we", "closed", "at", "nine", "fifteen,", "about", "twelve", "point", "five", "percent", "up"], "gate": ["entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count"], "out": ["we", "closed", "at", "$,", "about", "£", "percent", "up"], "restore": ["915", "12.5"]}
+{"words": ["we", "closed", "at", "nine", "fifteen,", "about", "twelve", "point", "five", "percent", "up"], "gate": ["entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock"], "out": ["we", "closed", "at", "$,", "about", "£", "percent", "up"], "restore": ["9:15", "12.5"]}
+{"words": ["we", "closed", "at", "nine", "fifteen,", "about", "twelve", "point", "five", "percent", "up"], "gate": ["entity.number.time_of_day", "", "entity.number.money", "", "", "", "", "entity.number.time_of_day", "entity.number.time_of_day", "entity.number.money", "entity.number.money"], "out": ["we", "closed", "at", "nine", "fifteen,", "about", "$", "percent", "up"], "restore": ["12.5"]}
+{"words": ["call", "me", "at", "five", "five", "five", "one", "two", "one", "two"], "gate": null, "out": ["call", "me", "at", "$"], "restore": ["5551212"]}
+{"words": ["call", "me", "at", "five", "five", "five", "one", "two", "one", "two"], "gate": ["entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count"], "out": ["call", "me", "at", "$"], "restore": ["5551212"]}
+{"words": ["call", "me", "at", "five", "five", "five", "one", "two", "one", "two"], "gate": ["entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock"], "out": ["call", "me", "at", "$"], "restore": ["5551212"]}
+{"words": ["call", "me", "at", "five", "five", "five", "one", "two", "one", "two"], "gate": ["", "", "entity.number.time_of_day", "", "", "", "", "entity.number.time_of_day", "entity.number.time_of_day", "entity.number.time_of_day"], "out": ["call", "me", "at", "$"], "restore": ["5551212"]}
+{"words": ["about", "two", "point", "seven", "trillion", "rupees,", "or", "forty", "thousand", "crore"], "gate": null, "out": ["about", "$", "rupees,", "or", "£", "crore"], "restore": ["2.7 लाख करोड़", "40000"]}
+{"words": ["about", "two", "point", "seven", "trillion", "rupees,", "or", "forty", "thousand", "crore"], "gate": ["entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count"], "out": ["about", "$", "rupees,", "or", "£", "crore"], "restore": ["2.7 लाख करोड़", "40000"]}
+{"words": ["about", "two", "point", "seven", "trillion", "rupees,", "or", "forty", "thousand", "crore"], "gate": ["entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock"], "out": ["about", "$", "rupees,", "or", "£", "crore"], "restore": ["2.7 लाख करोड़", "40000"]}
+{"words": ["about", "two", "point", "seven", "trillion", "rupees,", "or", "forty", "thousand", "crore"], "gate": ["entity.number.money", "entity.number.time_of_day", "entity.number.time_of_day", "entity.number.money", "entity.number.time_of_day", "", "", "entity.number.time_of_day", "entity.number.time_of_day", "entity.number.money"], "out": ["about", "$", "rupees,", "or", "£", "crore"], "restore": ["2.7 लाख करोड़", "40000"]}
+{"words": ["the", "meeting", "is", "at", "ten", "thirty", "tomorrow"], "gate": null, "out": ["the", "meeting", "is", "at", "$", "tomorrow"], "restore": ["1030"]}
+{"words": ["the", "meeting", "is", "at", "ten", "thirty", "tomorrow"], "gate": ["entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count"], "out": ["the", "meeting", "is", "at", "$", "tomorrow"], "restore": ["1030"]}
+{"words": ["the", "meeting", "is", "at", "ten", "thirty", "tomorrow"], "gate": ["entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock"], "out": ["the", "meeting", "is", "at", "$", "tomorrow"], "restore": ["10:30"]}
+{"words": ["the", "meeting", "is", "at", "ten", "thirty", "tomorrow"], "gate": ["entity.number.time_of_day", "entity.number.money", "entity.number.money", "entity.number.money", "entity.number.time_of_day", "entity.number.time_of_day", "entity.number.time_of_day"], "out": ["the", "meeting", "is", "at", "$", "tomorrow"], "restore": ["10:30"]}
+{"words": ["sixty", "five", "thousand", "four", "hundred", "and", "thirty", "two", "people"], "gate": null, "out": ["$", "people"], "restore": ["65432"]}
+{"words": ["sixty", "five", "thousand", "four", "hundred", "and", "thirty", "two", "people"], "gate": ["entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count"], "out": ["$", "people"], "restore": ["65432"]}
+{"words": ["sixty", "five", "thousand", "four", "hundred", "and", "thirty", "two", "people"], "gate": ["entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock"], "out": ["$", "people"], "restore": ["65432"]}
+{"words": ["sixty", "five", "thousand", "four", "hundred", "and", "thirty", "two", "people"], "gate": ["entity.number.money", "", "entity.number.money", "entity.number.time_of_day", "", "entity.number.money", "entity.number.time_of_day", "entity.number.time_of_day", "entity.number.money"], "out": ["$", "people"], "restore": ["65432"]}
+{"words": ["a", "billion", "and", "a", "half"], "gate": null, "out": ["a", "billion", "and", "a", "half"], "restore": []}
+{"words": ["a", "billion", "and", "a", "half"], "gate": ["entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count"], "out": ["a", "billion", "and", "a", "half"], "restore": []}
+{"words": ["a", "billion", "and", "a", "half"], "gate": ["entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock"], "out": ["a", "billion", "and", "a", "half"], "restore": []}
+{"words": ["a", "billion", "and", "a", "half"], "gate": ["", "", "", "entity.number.time_of_day", "entity.number.money"], "out": ["a", "billion", "and", "a", "half"], "restore": []}
+{"words": ["first", "second", "third", "fourth"], "gate": null, "out": ["first", "second", "third", "fourth"], "restore": []}
+{"words": ["first", "second", "third", "fourth"], "gate": ["entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count"], "out": ["first", "second", "third", "fourth"], "restore": []}
+{"words": ["first", "second", "third", "fourth"], "gate": ["entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock"], "out": ["first", "second", "third", "fourth"], "restore": []}
+{"words": ["first", "second", "third", "fourth"], "gate": ["", "entity.number.time_of_day", "", "entity.number.money"], "out": ["first", "second", "third", "fourth"], "restore": []}
+{"words": ["ninety-nine", "bottles;", "ninety-eight", "bottles!"], "gate": null, "out": ["$", "bottles;", "£", "bottles!"], "restore": ["99", "98"]}
+{"words": ["ninety-nine", "bottles;", "ninety-eight", "bottles!"], "gate": ["entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count"], "out": ["$", "bottles;", "£", "bottles!"], "restore": ["99", "98"]}
+{"words": ["ninety-nine", "bottles;", "ninety-eight", "bottles!"], "gate": ["entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock"], "out": ["$", "bottles;", "£", "bottles!"], "restore": ["99", "98"]}
+{"words": ["ninety-nine", "bottles;", "ninety-eight", "bottles!"], "gate": ["", "entity.number.money", "entity.number.money", ""], "out": ["ninety-nine", "bottles;", "$", "bottles!"], "restore": ["98"]}
+{"words": ["it", "is", "one", "hundred", "percent"], "gate": null, "out": ["it", "is", "$", "percent"], "restore": ["100"]}
+{"words": ["it", "is", "one", "hundred", "percent"], "gate": ["entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count"], "out": ["it", "is", "$", "percent"], "restore": ["100"]}
+{"words": ["it", "is", "one", "hundred", "percent"], "gate": ["entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock"], "out": ["it", "is", "$", "percent"], "restore": ["100"]}
+{"words": ["it", "is", "one", "hundred", "percent"], "gate": ["", "", "entity.number.time_of_day", "", ""], "out": ["it", "is", "$", "percent"], "restore": ["100"]}
+{"words": ["fourteen", "hundred", "and", "ninety", "two"], "gate": null, "out": ["$"], "restore": ["1492"]}
+{"words": ["fourteen", "hundred", "and", "ninety", "two"], "gate": ["entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count", "entity.number.count"], "out": ["$"], "restore": ["1492"]}
+{"words": ["fourteen", "hundred", "and", "ninety", "two"], "gate": ["entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock", "entity.number.clock"], "out": ["$"], "restore": ["1492"]}
+{"words": ["fourteen", "hundred", "and", "ninety", "two"], "gate": ["entity.number.time_of_day", "entity.number.time_of_day", "entity.number.time_of_day", "entity.number.time_of_day", "entity.number.time_of_day"], "out": ["$"], "restore": ["1492"]}

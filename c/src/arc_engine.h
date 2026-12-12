@@ -26,6 +26,7 @@ typedef struct {
   int n_alts;
   char** alts;         /* malloc'd */
   float* alt_p;
+  const char* tag_name;   /* a tag by name (v2 labels, owned elsewhere), in place of tag; NULL: none */
 } arc_wordb;
 
 typedef struct {
@@ -59,6 +60,7 @@ typedef struct {
   int playback;
   char* tagger_json;
   const char* speaker;   /* the diarization turn it overlaps most (in the result's arena), or NULL */
+  char* hindi;           /* Arc Transcriber v2: the utterance in Hindi (malloc'd; arc_at2_hindi_translate), or NULL */
 } arc_utt_build;
 /* frees an utterance build's NFT2 read-outs and its words' (arc_result_finish / streams) */
 void arc_utt_post_free(arc_utt_build* u);
@@ -69,6 +71,13 @@ arc_arena* arc_arena_new(void);
 void* arc_arena_alloc(arc_arena* a, size_t n);   /* zeroed, 16-byte aligned */
 char* arc_arena_strdup(arc_arena* a, const char* s);
 void arc_arena_free(arc_arena* a);
+
+typedef struct {
+  int n;
+  const arc_head* h;   /* in the result's arena */
+  const float* trunk;  /* [1 + T + W, D] the tag trunk's rows after its final norm (arc_at2_keep_trunk), or NULL */
+  int T, W, D;
+} arc_utt_heads_b;
 
 typedef struct {
   arc_utt_build* u;
@@ -86,11 +95,13 @@ typedef struct {
   int n_speakers;
   arc_speaker_turn* turns;   /* in the arena (engine.py diarization) */
   int n_turns;
+  arc_utt_heads_b* heads;    /* Arc Transcriber v2: per utterance, in the arena, or NULL */
 } arc_result_build;
 
 arc_result_build* arc_result_new(int n_utts);
 /* Packs the build into one arc_result (frees the build). */
 arc_result* arc_result_finish(arc_result_build* b, float audio_s, float wall_ms);
+const arc_utt_heads_b* arc_result_heads(const arc_result* r);   /* v2 heads per utterance, or NULL */
 void arc_result_add_event(arc_result_build* b, const char* label, float start, float end, float p);
 
 struct arc_engine {

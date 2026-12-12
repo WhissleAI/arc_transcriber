@@ -68,6 +68,8 @@ typedef struct {
   const arc_speaker_turn* turns;
   int n_turns;
   const char** utt_speaker;   /* parallel to r.utts */
+  const arc_utt_heads_b* heads;   /* Arc Transcriber v2, parallel to r.utts, or NULL */
+  const char** utt_hindi;     /* parallel to r.utts */
 } result_full;
 
 arc_result_build* arc_result_new(int n_utts) {
@@ -104,7 +106,7 @@ static arc_word* pack_words(arc_arena* a, const arc_wordb* w, int n) {
     o[k].text = arc_arena_strdup(a, w[k].w);
     o[k].start = (float)w[k].start;
     o[k].end = (float)w[k].end;
-    o[k].tag = w[k].tag >= 0 ? arc_tag_name(w[k].tag) : NULL;
+    o[k].tag = w[k].tag_name ? arc_arena_strdup(a, w[k].tag_name) : w[k].tag >= 0 ? arc_tag_name(w[k].tag) : NULL;
     o[k].tag_begin = w[k].tag_begin;
     o[k].conf = w[k].has_conf ? w[k].conf : -1.0f;
     o[k].disfl = w[k].disfl;
@@ -165,7 +167,7 @@ arc_result* arc_result_finish(arc_result_build* b, float audio_s, float wall_ms)
     o->n_tags = u->n_spans;
     for (int s = 0; s < u->n_spans; ++s) {
       arc_tag* t = &tags[s];
-      t->tag = arc_tag_name(u->spans[s].tag);
+      t->tag = u->spans[s].name ? arc_arena_strdup(a, u->spans[s].name) : arc_tag_name(u->spans[s].tag);
       t->word_begin = u->spans[s].a;
       t->word_end = u->spans[s].b;
       size_t len = 1;
@@ -243,8 +245,14 @@ arc_result* arc_result_finish(arc_result_build* b, float audio_s, float wall_ms)
   full->n_speakers = b->n_speakers;
   full->turns = b->turns;
   full->n_turns = b->n_turns;
+  full->heads = b->heads;
   full->utt_speaker = arc_arena_alloc(a, sizeof(char*) * (size_t)(b->n + 1));
   for (int i = 0; i < b->n; ++i) full->utt_speaker[i] = b->u[i].speaker;
+  full->utt_hindi = arc_arena_alloc(a, sizeof(char*) * (size_t)(b->n + 1));
+  for (int i = 0; i < b->n; ++i) {
+    full->utt_hindi[i] = b->u[i].hindi ? arc_arena_strdup(a, b->u[i].hindi) : NULL;
+    free(b->u[i].hindi);
+  }
   arc_free(b->u);
   arc_free(b->ev);
   arc_free(b);
@@ -274,6 +282,22 @@ const char* arc_utt_speaker(const arc_result* r, int i) {
   if (!r || i < 0 || i >= r->n_utts) return NULL;
   const result_full* f = (const result_full*)r;
   return f->utt_speaker ? f->utt_speaker[i] : NULL;
+}
+
+const arc_utt_heads_b* arc_result_heads(const arc_result* r) { return r ? ((const result_full*)r)->heads : NULL; }
+int arc_utt_trunk(const arc_result* r, int i, const float** rows, int* T, int* W) {
+  const arc_utt_heads_b* hb = arc_result_heads(r);
+  if (rows) *rows = NULL;
+  if (!hb || i < 0 || i >= r->n_utts || !hb[i].trunk) return 0;
+  if (rows) *rows = hb[i].trunk;
+  if (T) *T = hb[i].T;
+  if (W) *W = hb[i].W;
+  return hb[i].D;
+}
+const char* arc_utt_hindi(const arc_result* r, int i) {
+  if (!r || i < 0 || i >= r->n_utts) return NULL;
+  const result_full* f = (const result_full*)r;
+  return f->utt_hindi ? f->utt_hindi[i] : NULL;
 }
 
 void arc_result_free(arc_result* r) {

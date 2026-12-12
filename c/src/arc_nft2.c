@@ -554,6 +554,8 @@ static int npz_f32(const char* path, const char* member, float* out, int cap) {
   return rc;
 }
 
+int arc_npz_f32(const char* path, const char* member, float* out, int cap) { return npz_f32(path, member, out, cap); }
+
 /* nft2._spm_scores: piece scores from a sentencepiece ModelProto (field 1: SentencePiece {1: piece, 2: score}) */
 static int spm_scores(const unsigned char* b, size_t n, double* out, int cap) {
   size_t i = 0;
@@ -2518,7 +2520,7 @@ static int decode_utt(arc_nft2* m, const float* y, long len, long n_dec, double 
     arc_free(df);
   }
   u->spans = arc_malloc(sizeof(arc_span) * (size_t)(nws + 1));
-  for (int s = 0; s < nws; ++s) u->spans[s] = (arc_span){wsp[s].tag, wsp[s].a, wsp[s].b};
+  for (int s = 0; s < nws; ++s) u->spans[s] = (arc_span){wsp[s].tag, wsp[s].a, wsp[s].b, NULL};
   u->n_spans = nws;
   u->decoder_text = txt;
   arc_free(w);

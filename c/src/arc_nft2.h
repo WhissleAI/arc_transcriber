@@ -19,4 +19,7 @@ typedef void (*arc_nft2_dump_fn)(void* user, const char* name, int idx, const fl
                                  int cols);
 void arc_nft2_set_dump(arc_nft2* m, arc_nft2_dump_fn fn, void* user);
 
+/* a float32 .npy member of an uncompressed .npz (np.savez) copied to out (at most cap floats): its count, or -1 */
+int arc_npz_f32(const char* path, const char* member, float* out, int cap);
+
 #endif
