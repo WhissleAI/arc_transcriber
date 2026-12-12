@@ -19,6 +19,24 @@ The contract is in [`openapi.yaml`](openapi.yaml) (the Snowflake row routes are 
 [platforms/snowflake/](platforms/snowflake/README.md)). Platform guides and marketplace status:
 [`platforms/`](platforms/README.md).
 
+## Run Arc Transcriber v2 locally (5 minutes)
+
+From the repository root, on macOS (Apple silicon) or Linux (x86_64, arm64) with a C compiler, `make` and `curl`, and
+about 1.7 GB free:
+
+```bash
+scripts/demo.sh            # ONNX Runtime (Homebrew, else the official release into third_party/), build, model, server
+scripts/demo.sh stop       # also: status, restart, logs
+```
+
+It builds `deploy/build/arc-serve` with ONNX Runtime, downloads and verifies the `at2-v2-int8` bundle once
+([`scripts/fetch_model.sh`](../scripts/fetch_model.sh), into `~/.cache/arc/at2-v2-int8/`), and starts
+`arc-serve --host 127.0.0.1` on port 8090 (or the next free one) with the demo page and the samples; it prints the URL
+and a headless check. PID file and log: `deploy/build/demo/`. Env: `ARC_PORT`, `ARC_LOOKAHEAD`, `ARC_HINDI`,
+`ARC_THREADS`, `ARC_ORT`, `ARC_MODEL_HOME`. `--model at2-v2-int8` (a name from [`models/`](../models/)) resolves to that
+cache; with `ARC_AUTO_FETCH=1` a missing model is fetched on first use. Speed, options and the stream protocol:
+[Arc Transcriber v2](#arc-transcriber-v2). Weights licence: [MODEL_NOTICE.md](../MODEL_NOTICE.md) (non-commercial).
+
 ## Quick start
 
 ```bash
@@ -71,7 +89,7 @@ A v2 model folder (`asr/`, `tags/`, `hindi/`; `arc_model_kind` tells it from Arc
 
 ```bash
 make -C deploy ARC_ORT=/path/to/onnxruntime      # libarc's ONNX Runtime build (its include/ and lib/)
-deploy/build/arc-serve --host 127.0.0.1 --port 8090 --model /path/to/at2-v2-int8 \
+deploy/build/arc-serve --host 127.0.0.1 --port 8090 --model at2-v2-int8 \
     --static deploy/demo --samples examples          # the live demo page at http://127.0.0.1:8090/
 node deploy/demo/stream_wav.mjs examples/example_synth.wav --url ws://127.0.0.1:8090/v1/realtime \
     --names examples/example_names.json              # headless check: finals, tags, names, Hindi, RTF, latency

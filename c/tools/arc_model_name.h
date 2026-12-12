@@ -54,7 +54,7 @@ static int arc_model_fetcher_(const char* argv0, char* out, size_t n) {
   for (int i = 0; ups[i]; ++i) {
     char cand[PATH_MAX + 64], real[PATH_MAX];
     snprintf(cand, sizeof cand, "%s%s", exe, ups[i]);
-    if (arc_model_exists_(cand, 0)) { snprintf(out, n, "%s", realpath(cand, real) ? real : cand); return 0; }
+    if (arc_model_exists_(cand, 0)) return snprintf(out, n, "%s", realpath(cand, real) ? real : cand) < (int)n ? 0 : -1;
   }
   return -1;
 }
@@ -69,7 +69,7 @@ static int arc_model_resolve(const char* arg, const char* argv0, char* out, size
   if (home && *home) snprintf(base, sizeof base, "%s", home);
   else if (getenv("HOME")) snprintf(base, sizeof base, "%s/.cache/arc", getenv("HOME"));
   else { fprintf(stderr, "model '%s': set ARC_MODEL_HOME or HOME\n", arg); return -1; }
-  snprintf(out, n, "%s/%s", base, arg);
+  if (snprintf(out, n, "%s/%s", base, arg) >= (int)n) { fprintf(stderr, "model '%s': path too long\n", arg); return -1; }
   snprintf(mark, sizeof mark, "%s/.complete", out);
   if (arc_model_exists_(mark, 0)) return 0;
 
