@@ -243,6 +243,37 @@ build/test_at2_api V2 REF
 Speed (CPU, 4 threads, x86-64 AVX2, a shared 48-core machine under load): the tag layer adds about 10-15 ms per
 second of audio (RTFx ~70-100 on its own; int8 ~8.5 ms); linking costs 1-3 ms per mention for lists of 10-100 entries and ~9 ms for 10,000
 (+ ~8 ms for the string snap); encoding a 10,000-entry list takes ~0.6 s, once.
+## Arc Transcriber v2 live streaming: `arc_at2_stream_*`
+
+One continuous audio stream, any chunk size. The ASR's front end runs incrementally and each encoder chunk runs as soon
+as its mel frames are in (`src/arc_at2_asr.c`, `arc_at2_asr_stream_*`: one finished stream of a clip gives exactly
+`arc_at2_asr_run`'s tokens); an utterance closes after `endpoint_ms` (640) without a new word, or at `max_utt_s`,
+`arc_at2_stream_end_turn` or `_finish`; then the tag layer gets the utterance's frames (4 before the first word, 6 after
+the last) and words, the linker its names list, and the Hindi head the trunk.
+
+```c
+arc_at2_stream_config c = {.lookahead = "70,6", .hindi = ARC_AT2_HINDI_LIVE, .on_output = cb, .user = u};
+arc_at2_stream* s = arc_at2_stream_open(m, &c);   /* arc_at2_set_hindi(m, 1, ...) first for Hindi */
+arc_at2_stream_push(s, pcm, n);                    /* PARTIAL, LIVE and FINAL records come from inside */
+arc_at2_stream_finish(s);
+arc_at2_stream_close(s);
+```
+
+| record | |
+|---|---|
+| `ARC_AT2_OUT_PARTIAL` | the open utterance's words so far (RNNT words are not revised; only the last can grow) |
+| `ARC_AT2_OUT_LIVE` | every `live_every_s` of audio (hindi = LIVE or `live_tags`): provisional tags and names on the words so far; a greedy re-translation and its stable prefix (local agreement of two consecutive updates, never retracted) |
+| `ARC_AT2_OUT_FINAL` | the utterance's `arc_result` (words, tags, heads, names, `arc_utt_hindi`), beam-4 Hindi |
+
+```bash
+make ARC_ORT=/path/to/onnxruntime build/nft2/arc-at2-stream
+build/nft2/arc-at2-stream V2 ../examples/example_synth.wav --threads 6 --int8 --hindi live --names ../examples/example_names.json --check
+```
+
+`--check` also streams the clip as one utterance and compares its words with `arc_at2_transcribe` (identical on
+`example_synth.wav` at both lookaheads). Speed (Apple M-series, 6 threads, int8 bundle, Hindi per final): RTF 0.11 at
+`70,6` and 0.23 at `70,1`, pushed as fast as possible.
+
 ## Arc Transcriber v2 Hindi head: `arc_at2_hindi_*`
 
 An utterance-level English -> Hindi translation that reads the model's own states (the per-word ASR pieces and the tag

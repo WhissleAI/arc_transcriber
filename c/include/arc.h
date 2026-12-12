@@ -708,6 +708,59 @@ int arc_at2_set_lookahead(arc_at2* m, const char* lookahead);
  * CLS, T audio frames (80 ms, H[:T_audio]), W words. Returns D, or 0 when not kept (valid until arc_result_free). */
 int arc_utt_trunk(const arc_result* r, int i, const float** rows, int* T, int* W);
 
+/* ---------------------------------------------------------------------------------------------------------------
+ * Live streaming with Arc Transcriber v2 (needs asr/ and ONNX Runtime): one continuous audio stream in any chunk size;
+ * the cache-aware ASR runs chunk by chunk as audio arrives (lookahead "70,6" = 560 ms chunks, "70,1" = 160 ms), an
+ * utterance closes after endpoint_ms without a new word (or max_utt_s, or arc_at2_stream_end_turn / _finish), and
+ * each closed utterance goes through the tag layer, the names linker and (arc_at2_set_hindi on) the Hindi head.
+ *
+ *   arc_at2_stream_config c = {.lookahead = "70,6", .hindi = ARC_AT2_HINDI_FINAL, .on_output = cb, .user = u};
+ *   arc_at2_stream* s = arc_at2_stream_open(m, &c);
+ *   arc_at2_stream_push(s, pcm, n);   // as audio arrives (16 kHz mono float); callbacks come from inside
+ *   arc_at2_stream_finish(s);         // tail pad, last chunk, last FINAL
+ *   arc_at2_stream_close(s);
+ *
+ * Records: PARTIAL (the open utterance's words so far; RNNT words are not revised, only the last word can still grow),
+ * LIVE (every live_every_s of audio while an utterance is open, when hindi = LIVE or live_tags: provisional tags on the
+ * words so far and, hindi = LIVE, a greedy re-translation with a local-agreement-2 stable prefix), FINAL (the
+ * utterance's arc_result: words with times, tags, heads, names, and arc_utt_hindi). Times are stream seconds.
+ * --------------------------------------------------------------------------------------------------------------- */
+typedef struct arc_at2_stream arc_at2_stream;
+enum { ARC_AT2_HINDI_OFF = 0, ARC_AT2_HINDI_FINAL = 1, ARC_AT2_HINDI_LIVE = 2 };
+enum { ARC_AT2_OUT_PARTIAL = 1, ARC_AT2_OUT_LIVE = 2, ARC_AT2_OUT_FINAL = 3 };
+typedef struct {
+  int kind;                    /* ARC_AT2_OUT_* */
+  int id;                      /* utterance number, from 0 */
+  float start, end;            /* first word's start, last word's end (s) */
+  const char* text;            /* the words joined by one space */
+  const arc_ext_word* words;   /* n_words, stream times */
+  int n_words;
+  const arc_result* r;         /* FINAL: the utterance; LIVE: provisional tags on the words so far (NULL when off) */
+  const char* hindi;           /* LIVE: the latest re-translation; FINAL: the final translation (NULL: none) */
+  const char* hindi_stable;    /* LIVE: the committed prefix (local agreement of two consecutive updates); FINAL: = hindi */
+  float audio_s;               /* audio pushed so far (s) */
+  float ms;                    /* FINAL / LIVE: wall ms of the tag layer + linker + Hindi for this record */
+} arc_at2_stream_out;
+typedef struct {
+  const char* lookahead;       /* "70,6" (default) or "70,1"; a change reopens the ASR (seconds) */
+  int endpoint_ms;             /* silence (no new word) that closes an utterance; default 640 */
+  float max_utt_s;             /* an utterance longer than this is closed; default 25 */
+  int hindi;                   /* ARC_AT2_HINDI_*: needs arc_at2_set_hindi on (else off) */
+  int hindi_beam;              /* FINAL translation beam; 0 = the Hindi config's */
+  float live_every_s;          /* LIVE period in audio seconds; default 1.0 */
+  int live_tags;               /* LIVE records with tags even when hindi is not LIVE */
+  int no_names, no_events;     /* skip the names linker / frame events */
+  void (*on_output)(const arc_at2_stream_out* out, void* user);
+  void* user;
+} arc_at2_stream_config;
+arc_at2_stream* arc_at2_stream_open(arc_at2* m, const arc_at2_stream_config* c);   /* NULL on failure (arc_last_error) */
+int arc_at2_stream_push(arc_at2_stream* s, const float* pcm, size_t n);             /* 0 / -1 */
+int arc_at2_stream_end_turn(arc_at2_stream* s);   /* close the open utterance now (FINAL); 0 / -1 */
+int arc_at2_stream_finish(arc_at2_stream* s);     /* end of audio: tail pad, last chunk, last FINAL; 0 / -1 */
+void arc_at2_stream_close(arc_at2_stream* s);
+/* wall seconds spent inside push / end_turn / finish so far, and audio seconds pushed (real-time factor = ratio) */
+void arc_at2_stream_stats(const arc_at2_stream* s, double* compute_s, double* audio_s);
+
 #ifdef __cplusplus
 }
 #endif

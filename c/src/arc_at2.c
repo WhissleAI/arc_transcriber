@@ -166,13 +166,13 @@ typedef struct {
 /* The Hindi of one final: the trunk rows and pieces as they are, or (num_placeholders) with the spoken numbers the num
  * head marks rewritten to markers, the trunk run again on those words, a constrained decode and the numbers restored */
 static char* hindi_final(arc_at2* m, const float* H, int T, const char** words, int nw, const arc_at2_tag_out* to,
-                         const arc_at2_decoded* d, const int* pc, const int* pw, int L) {
+                         const arc_at2_decoded* d, const int* pc, const int* pw, int L, int beam) {
   arc_at2_tags* tg = m->tags;
   if (!m->hindi_num) {
     arc_at2_hindi_input in = {.cls = to->trunk, .words = to->W ? to->trunk + (size_t)(1 + to->T) * to->D : NULL,
                               .n_words = to->W, .pieces = pc, .piece_word = pw, .n_pieces = L,
                               .audio = to->T ? to->trunk + to->D : NULL, .n_audio = to->T};
-    return arc_at2_hindi_translate(m->hindi, &in, 0);
+    return arc_at2_hindi_translate(m->hindi, &in, beam);
   }
   /* the num head's label per word ("" = none) gates the number runs */
   int hn = arc_at2_tags_head_index(tg, "num");
@@ -220,7 +220,7 @@ static char* hindi_final(arc_at2* m, const float* H, int T, const char** words, 
                             .audio = t2->T ? t2->trunk + t2->D : NULL, .n_audio = t2->T, .need = need};
   int cap = 400;
   int* ids = arc_malloc(sizeof(int) * (size_t)cap);
-  int n = ids ? arc_at2_hindi_translate_ids(m->hindi, &in, 0, ids, cap) : -1;
+  int n = ids ? arc_at2_hindi_translate_ids(m->hindi, &in, beam, ids, cap) : -1;
   char* s = n >= 0 ? arc_at2_hindi_restore(m->hindi, ids, n < cap ? n : cap, (const char* const*)rst, nm) : NULL;
   arc_free(ids);
   if (have2) arc_at2_tag_out_free(&to2);
@@ -231,8 +231,9 @@ static char* hindi_final(arc_at2* m, const float* H, int T, const char** words, 
   return s;
 }
 
-static arc_result* run(arc_at2* m, const float* H, int T, const wtime* ws, int nw, const char* text, float t0, float t1,
-                       const arc_options* o) {
+/* hindi_beam: -1 no Hindi, 0 the engine's config (when arc_at2_set_hindi is on), > 0 that beam width */
+static arc_result* run_ex(arc_at2* m, const float* H, int T, const wtime* ws, int nw, const char* text, float t0, float t1,
+                          const arc_options* o, int hindi_beam) {
   double tw0 = arc_time_ms();
   int want_names = o ? o->names || !o->trunk : 1;   /* NULL options: names when a list is set */
   int want_events = o ? o->events : 1;
@@ -329,7 +330,8 @@ static arc_result* run(arc_at2* m, const float* H, int T, const wtime* ws, int n
     R->heads[0].D = to.D;
   }
   /* Hindi (arc_at2_set_hindi): the trunk's CLS / audio / word rows and the per-word pieces */
-  if (m->hindi && to.trunk && (to.W > 0 || to.T > 0)) u->hindi = hindi_final(m, H, T, words, nw, &to, &d, pc, pw, L);
+  if (m->hindi && hindi_beam >= 0 && to.trunk && (to.W > 0 || to.T > 0))
+    u->hindi = hindi_final(m, H, T, words, nw, &to, &d, pc, pw, L, hindi_beam);
   /* frame events (not "<none>") */
   if (want_events)
     for (int i = 0; i < d.n_spans; ++i) {
@@ -423,6 +425,11 @@ static arc_result* run(arc_at2* m, const float* H, int T, const wtime* ws, int n
   return arc_result_finish(R, t1 - t0, (float)(arc_time_ms() - tw0));
 }
 
+static arc_result* run(arc_at2* m, const float* H, int T, const wtime* ws, int nw, const char* text, float t0, float t1,
+                       const arc_options* o) {
+  return run_ex(m, H, T, ws, nw, text, t0, t1, o, 0);
+}
+
 arc_result* arc_at2_tag_words(arc_at2* m, const float* H, int T, const arc_ext_word* w, int n, const arc_options* o) {
   if (!m) return NULL;
   wtime* ws = arc_malloc(sizeof(wtime) * (size_t)(n + 1));
@@ -489,4 +496,324 @@ int arc_utt_heads(const arc_result* r, int i, const arc_head** heads) {
   if (!r || !hb || i < 0 || i >= r->n_utts) return 0;
   if (heads) *heads = hb[i].h;
   return hb[i].n;
+}
+
+/* ------------------------------------------------------------------ live streaming (arc_at2_stream_*) */
+#ifdef AT2_HAVE_ASR
+static arc_at2_asr* at2_asr(arc_at2* m) {
+  if (!m->asr && !m->asr_tried) {
+    char p[1200], err[512] = "";
+    snprintf(p, sizeof p, "%s/asr", m->dir);
+    m->asr_tried = 1;
+    m->asr = arc_at2_asr_create(p, m->lookahead[0] ? m->lookahead : NULL, m->threads, err, sizeof err);
+    if (!m->asr) arc_seterr("%s", err);
+  }
+  return (arc_at2_asr*)m->asr;
+}
+#endif
+
+#define AT2S_LEAD 4    /* encoder frames (80 ms) the tag layer gets before the first word */
+#define AT2S_TRAIL 6   /* and after the last */
+
+struct arc_at2_stream {
+  arc_at2* m;
+  arc_at2_stream_config c;
+#ifdef AT2_HAVE_ASR
+  arc_at2_asr_stream* as;
+#endif
+  int utt;              /* utterance number */
+  int tok0;             /* first token of the open utterance */
+  int seen;             /* tokens already reported */
+  double next_live;     /* audio seconds of the next LIVE record */
+  char** prev;          /* LA-2: the previous re-translation's words, and the committed prefix */
+  int n_prev;
+  int n_comm;
+  char** comm;
+  double compute_ms;
+  int finished;
+};
+
+static void free_strs(char** v, int n) {
+  for (int i = 0; i < n; ++i) arc_free(v[i]);
+  arc_free(v);
+}
+
+static void la_reset(arc_at2_stream* s) {
+  free_strs(s->prev, s->n_prev);
+  free_strs(s->comm, s->n_comm);
+  s->prev = s->comm = NULL;
+  s->n_prev = s->n_comm = 0;
+}
+
+static char* join_strs(char** v, int n) {
+  size_t l = 1;
+  for (int i = 0; i < n; ++i) l += strlen(v[i]) + 1;
+  char* t = arc_malloc(l);
+  t[0] = 0;
+  for (int i = 0; i < n; ++i) {
+    if (i) strcat(t, " ");
+    strcat(t, v[i]);
+  }
+  return t;
+}
+
+void arc_at2_stream_stats(const arc_at2_stream* s, double* compute_s, double* audio_s) {
+  if (compute_s) *compute_s = s ? s->compute_ms / 1000.0 : 0;
+#ifdef AT2_HAVE_ASR
+  if (audio_s) *audio_s = s && s->as ? arc_at2_asr_stream_audio_s(s->as) : 0;
+#else
+  if (audio_s) *audio_s = 0;
+#endif
+}
+
+#ifdef AT2_HAVE_ASR
+/* the open utterance's words (stream times) as ext words + wtime + text; returns the count */
+typedef struct {
+  arc_at2_word* w;
+  int n;
+  arc_ext_word* ew;
+  wtime* wt;
+  char* text;
+} uwords;
+
+static void uw_get(arc_at2_stream* s, uwords* u) {
+  memset(u, 0, sizeof *u);
+  u->n = arc_at2_asr_stream_words(s->as, s->tok0, arc_at2_asr_stream_tokens(s->as), &u->w);
+  u->ew = arc_malloc(sizeof(arc_ext_word) * (size_t)(u->n + 1));
+  u->wt = arc_malloc(sizeof(wtime) * (size_t)(u->n + 1));
+  size_t l = 1;
+  for (int i = 0; i < u->n; ++i) {
+    u->ew[i] = (arc_ext_word){u->w[i].text, u->w[i].start, u->w[i].end};
+    u->wt[i] = (wtime){u->w[i].text, u->w[i].start, u->w[i].end};
+    l += strlen(u->w[i].text) + 1;
+  }
+  u->text = arc_malloc(l);
+  u->text[0] = 0;
+  for (int i = 0; i < u->n; ++i) {
+    if (i) strcat(u->text, " ");
+    strcat(u->text, u->w[i].text);
+  }
+}
+
+static void uw_free(uwords* u) {
+  arc_at2_asr_words_free(u->w, u->n);
+  arc_free(u->ew);
+  arc_free(u->wt);
+  arc_free(u->text);
+}
+
+/* tag layer (+ names, + Hindi with beam hb; -1 none) over the open utterance's words and frames */
+static arc_result* tag_open(arc_at2_stream* s, const uwords* u, int hb) {
+  int ffirst = 0, flast = 0, T = arc_at2_asr_stream_frames(s->as);
+  arc_at2_asr_stream_token(s->as, s->tok0, &ffirst);
+  arc_at2_asr_stream_token(s->as, arc_at2_asr_stream_tokens(s->as) - 1, &flast);
+  int f0 = ffirst - AT2S_LEAD, f1 = flast + 1 + AT2S_TRAIL;
+  while (f0 < ffirst && !arc_at2_asr_stream_H(s->as, f0)) f0++;
+  if (f1 > T) f1 = T;
+  if (f1 <= f0) f1 = f0 + 1 <= T ? f0 + 1 : f0;
+  arc_options o;
+  memset(&o, 0, sizeof o);
+  o.names = !s->c.no_names;
+  o.events = !s->c.no_events;
+  o.trunk = 1;
+  const float* H = f1 > f0 ? arc_at2_asr_stream_H(s->as, f0) : NULL;
+  return run_ex(s->m, H, H ? f1 - f0 : 0, u->wt, u->n, u->text, f0 * 0.08f, f1 * 0.08f, &o, hb);
+}
+
+static void emit(arc_at2_stream* s, int kind, const uwords* u, const arc_result* r, const char* hi, const char* st, float ms) {
+  if (!s->c.on_output) return;
+  arc_at2_stream_out o = {.kind = kind, .id = s->utt, .text = u->text, .words = u->ew, .n_words = u->n, .r = r,
+                          .hindi = hi, .hindi_stable = st, .audio_s = (float)arc_at2_asr_stream_audio_s(s->as), .ms = ms};
+  if (u->n) o.start = u->w[0].start, o.end = u->w[u->n - 1].end;
+  s->c.on_output(&o, s->c.user);
+}
+
+static int open_utt(arc_at2_stream* s) { return arc_at2_asr_stream_tokens(s->as) > s->tok0; }
+
+static void finalize(arc_at2_stream* s) {
+  if (!open_utt(s)) return;
+  uwords u;
+  uw_get(s, &u);
+  int flast = 0, n_tok = arc_at2_asr_stream_tokens(s->as);
+  arc_at2_asr_stream_token(s->as, n_tok - 1, &flast);
+  if (u.n) {
+    double t = arc_time_ms();
+    int hb = s->c.hindi != ARC_AT2_HINDI_OFF && s->m->hindi ? s->c.hindi_beam : -1;
+    arc_result* r = tag_open(s, &u, hb);
+    float ms = (float)(arc_time_ms() - t);
+    const char* hi = r ? arc_utt_hindi(r, 0) : NULL;
+    emit(s, ARC_AT2_OUT_FINAL, &u, r, hi, hi, ms);
+    arc_result_free(r);
+    s->utt++;
+  }
+  uw_free(&u);
+  s->tok0 = s->seen = n_tok;
+  la_reset(s);
+  arc_at2_asr_stream_trim(s->as, flast - AT2S_LEAD - 1, n_tok);
+}
+
+static void live(arc_at2_stream* s, const uwords* u) {
+  int want_hi = s->c.hindi == ARC_AT2_HINDI_LIVE && s->m->hindi;
+  double t = arc_time_ms();
+  arc_result* r = tag_open(s, u, want_hi ? 1 : -1);
+  float ms = (float)(arc_time_ms() - t);
+  const char* hi = want_hi && r ? arc_utt_hindi(r, 0) : NULL;
+  char* stable = NULL;
+  if (want_hi) {
+    char** cur = NULL;
+    int nc = hi ? arc_split_words(hi, &cur) : 0;
+    if (s->prev) {   /* LA-2: commit the prefix two consecutive updates agree on, never retracting what is committed */
+      int k = 0;
+      while (k < s->n_prev && k < nc && !strcmp(s->prev[k], cur[k])) k++;
+      int ok = 1;
+      for (int i = 0; i < s->n_comm && ok; ++i) ok = i < nc && !strcmp(s->comm[i], cur[i]);
+      if (k > s->n_comm && ok) {
+        free_strs(s->comm, s->n_comm);
+        s->comm = arc_malloc(sizeof(char*) * (size_t)(k + 1));
+        for (int i = 0; i < k; ++i) s->comm[i] = arc_strdup(cur[i]);
+        s->n_comm = k;
+      }
+    }
+    free_strs(s->prev, s->n_prev);
+    s->prev = arc_malloc(sizeof(char*) * (size_t)(nc + 1));
+    for (int i = 0; i < nc; ++i) s->prev[i] = arc_strdup(cur[i]);
+    s->n_prev = nc;
+    arc_free_words(cur, nc);
+    stable = join_strs(s->comm, s->n_comm);
+  }
+  emit(s, ARC_AT2_OUT_LIVE, u, r, hi, stable, ms);
+  arc_free(stable);
+  arc_result_free(r);
+}
+
+/* after audio went in: PARTIAL on new words, LIVE when due, FINAL at an endpoint */
+/* a piece that is only punctuation (after the word-start mark) */
+static int punct_piece(arc_at2_stream* s, int i) {
+  const char* p = arc_at2_asr_piece((arc_at2_asr*)s->m->asr, arc_at2_asr_stream_token(s->as, i, NULL));
+  if (!strncmp(p, "\xe2\x96\x81", 3)) p += 3;
+  if (!*p) return 0;
+  for (; *p; ++p)
+    if (!strchr(".,!?;:", *p)) return 0;
+  return 1;
+}
+
+static void after_push(arc_at2_stream* s) {
+  int n_tok = arc_at2_asr_stream_tokens(s->as), T = arc_at2_asr_stream_frames(s->as);
+  /* punctuation the RNNT emits after the pause that closed the previous utterance belongs to it, not to the next one */
+  while (s->tok0 < n_tok && s->utt > 0 && punct_piece(s, s->tok0)) {
+    s->tok0++;
+    if (s->seen < s->tok0) s->seen = s->tok0;
+  }
+  double now = arc_at2_asr_stream_audio_s(s->as);
+  if (!open_utt(s)) {
+    arc_at2_asr_stream_trim(s->as, T - AT2S_LEAD - 2, n_tok);
+    return;
+  }
+  int ffirst = 0, flast = 0;
+  arc_at2_asr_stream_token(s->as, s->tok0, &ffirst);
+  arc_at2_asr_stream_token(s->as, n_tok - 1, &flast);
+  if (s->seen == s->tok0) s->next_live = now + s->c.live_every_s;   /* the utterance just opened */
+  uwords u;
+  int have_u = 0;
+  if (n_tok > s->seen) {
+    uw_get(s, &u);
+    have_u = 1;
+    if (u.n) emit(s, ARC_AT2_OUT_PARTIAL, &u, NULL, NULL, NULL, 0);
+    s->seen = n_tok;
+  }
+  int ep = (s->c.endpoint_ms + 79) / 80;
+  int closes = (T - 1 - flast) >= ep || (T - ffirst) * 0.08f >= s->c.max_utt_s;
+  if (!closes && (s->c.hindi == ARC_AT2_HINDI_LIVE || s->c.live_tags) && now >= s->next_live) {
+    if (!have_u) uw_get(s, &u), have_u = 1;
+    if (u.n) live(s, &u);
+    s->next_live = now + s->c.live_every_s;
+  }
+  if (have_u) uw_free(&u);
+  if (closes) finalize(s);
+}
+#endif
+
+arc_at2_stream* arc_at2_stream_open(arc_at2* m, const arc_at2_stream_config* c) {
+#ifdef AT2_HAVE_ASR
+  if (!m) return NULL;
+  const char* la = c && c->lookahead && *c->lookahead ? c->lookahead : "70,6";
+  if (strcmp(m->lookahead, la)) arc_at2_set_lookahead(m, la);
+  arc_at2_asr* a = at2_asr(m);
+  if (!a) return NULL;
+  arc_at2_stream* s = arc_calloc(sizeof *s);
+  if (c) s->c = *c;
+  s->c.lookahead = NULL;
+  if (s->c.endpoint_ms <= 0) s->c.endpoint_ms = 640;
+  if (s->c.max_utt_s <= 0) s->c.max_utt_s = 25;
+  if (s->c.live_every_s <= 0) s->c.live_every_s = 1.0f;
+  s->m = m;
+  if (!(s->as = arc_at2_asr_stream_open(a))) {
+    arc_free(s);
+    return NULL;
+  }
+  return s;
+#else
+  (void)m;
+  (void)c;
+  arc_seterr("this libarc has no Arc Transcriber v2 ASR (build with make ARC_ORT=...)");
+  return NULL;
+#endif
+}
+
+int arc_at2_stream_push(arc_at2_stream* s, const float* pcm, size_t n) {
+#ifdef AT2_HAVE_ASR
+  if (!s || s->finished) return -1;
+  double t = arc_time_ms();
+  int rc = arc_at2_asr_stream_push(s->as, pcm, n);
+  if (!rc) after_push(s);
+  s->compute_ms += arc_time_ms() - t;
+  return rc;
+#else
+  return -1;
+#endif
+}
+
+int arc_at2_stream_end_turn(arc_at2_stream* s) {
+#ifdef AT2_HAVE_ASR
+  if (!s || s->finished) return -1;
+  double t = arc_time_ms();
+  finalize(s);
+  s->compute_ms += arc_time_ms() - t;
+  return 0;
+#else
+  return -1;
+#endif
+}
+
+int arc_at2_stream_finish(arc_at2_stream* s) {
+#ifdef AT2_HAVE_ASR
+  if (!s || s->finished) return -1;
+  double t = arc_time_ms();
+  int rc = arc_at2_asr_stream_finish(s->as);
+  s->finished = 1;
+  if (!rc) {
+    int n_tok = arc_at2_asr_stream_tokens(s->as);
+    if (n_tok > s->seen && open_utt(s)) {
+      uwords u;
+      uw_get(s, &u);
+      if (u.n) emit(s, ARC_AT2_OUT_PARTIAL, &u, NULL, NULL, NULL, 0);
+      uw_free(&u);
+      s->seen = n_tok;
+    }
+    finalize(s);
+  }
+  s->compute_ms += arc_time_ms() - t;
+  return rc;
+#else
+  return -1;
+#endif
+}
+
+void arc_at2_stream_close(arc_at2_stream* s) {
+  if (!s) return;
+#ifdef AT2_HAVE_ASR
+  arc_at2_asr_stream_close(s->as);
+#endif
+  la_reset(s);
+  arc_free(s);
 }

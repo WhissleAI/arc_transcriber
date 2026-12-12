@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arc Transcriber v2 live</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <div class="row1">
+    <div class="brand"><b>Arc Transcriber v2</b><span class="sub">live words, tags, names, utterance heads and Hindi, on this machine</span></div>
+    <span id="conn" class="pill off">disconnected</span>
+  </div>
+  <div class="row2">
+    <button id="mic" class="go">Start mic</button>
+    <div class="sep"></div>
+    <label class="fld">Sample<select id="sample"></select></label>
+    <button id="play">Stream sample</button>
+    <label class="chk"><input type="checkbox" id="fast"> as fast as possible</label>
+    <div class="sep"></div>
+    <label class="fld">Chunk<select id="chunk">
+      <option value="70,6">560 ms [70,6]</option>
+      <option value="70,1">160 ms [70,1] (lower latency, about 2x the compute)</option>
+    </select></label>
+    <label class="fld">Hindi<select id="hindi">
+      <option value="final">per utterance</option>
+      <option value="live">live (every 1 s, stable prefix)</option>
+      <option value="off">off</option>
+    </select></label>
+    <label class="fld">Endpoint<select id="endpoint">
+      <option value="480">480 ms</option>
+      <option value="640" selected>640 ms</option>
+      <option value="960">960 ms</option>
+    </select></label>
+    <div class="sep"></div>
+    <label class="fld">Names list (JSON or one per line)<input type="file" id="namesFile" accept=".json,.txt,text/plain,application/json"></label>
+    <button id="namesEdit" class="ghost sm">edit</button>
+    <span id="namesInfo" class="note">no list</span>
+    <label class="chk"><input type="checkbox" id="tox"> toxicity spans (experimental)</label>
+    <button id="clear" class="ghost sm">clear</button>
+  </div>
+  <div id="namesBox" hidden>
+    <textarea id="namesText" rows="4" placeholder='["Theo Brandt", {"name": "Harbor City Hawks", "kind": "team"}]  or one name per line'></textarea>
+    <button id="namesApply" class="sm">use list</button>
+  </div>
+</header>
+<main>
+  <section id="feed">
+    <div id="empty" class="empty big">Press <b>Start mic</b> and speak, or stream a sample. The browser asks for the microphone; audio stays on this machine.</div>
+    <div id="utts"></div>
+    <div id="live" class="utt live" hidden>
+      <div class="words" id="liveWords"></div>
+      <div class="hindi" id="liveHindi"></div>
+    </div>
+  </section>
+  <aside>
+    <h3>Speed</h3>
+    <table class="kv">
+      <tr><td>real-time factor</td><td id="rtf">-</td></tr>
+      <tr><td>audio streamed</td><td id="audio">-</td></tr>
+      <tr><td>end-of-utterance latency</td><td id="eou">-</td></tr>
+      <tr><td>mean / max</td><td id="eouAvg">-</td></tr>
+      <tr><td>tags + names + Hindi</td><td id="tagms">-</td></tr>
+      <tr><td>first word on screen</td><td id="first">-</td></tr>
+      <tr><td>chunk / threads</td><td id="cfg">-</td></tr>
+    </table>
+    <p class="note">Latency: wall time from sending the audio of an utterance's last word to receiving its final (endpoint pause + chunk + compute). RTF below 1 keeps up with live audio.</p>
+    <h3>Legend</h3>
+    <div class="legend">
+      <span class="t t-person">person</span><span class="t t-org">organization</span><span class="t t-place">place</span>
+      <span class="t t-ent">other entity</span><span class="t t-num">number</span><span class="t t-pii">contact / PII</span>
+      <span class="t t-tox">toxicity</span><span class="t t-claim">claim</span><span class="lnk">linked name</span>
+    </div>
+    <p class="note">Tags are the model's own read-out. They are best on natural speech; short, typed or out-of-domain text tags are weaker. The toxicity head over-fires, so it is hidden unless switched on.</p>
+    <h3>Last utterance heads</h3>
+    <div id="heads" class="heads note">-</div>
+  </aside>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

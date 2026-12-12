@@ -7,6 +7,9 @@
  * GET /v1/health/ready, GET /v1/models, and SageMaker's GET /ping, POST /invocations, GET /execution-parameters.
  * Built with -DARC_SERVE_TAGGER (the combined image) it also links Arc Tagger (arc-tagger-c's tagsrv.c): POST /v1/tags,
  * tags on transcripts (tags=true) and on realtime finals.
+ * Built against libarc's ONNX Runtime build (make -C deploy ARC_ORT=...) it also serves an Arc Transcriber v2 folder
+ * (arc_model_kind: asr/, tags/, hindi/) through arc_at2_stream_*: the same routes with v2 fields (names, heads, hindi),
+ * transcript.live and session.stats on the realtime route. ARC_STATIC_DIR / ARC_SAMPLES_DIR serve a demo page.
  *
  * Environment: PORT (8080), HOST (0.0.0.0), ARC_MODEL_DIR (else the first of /opt/ml/model, /repository,
  * /opt/arc/model holding Arc Mini, also in a mini/ subfolder), ARC_MODEL_ID (arc-mini), ARC_WORKERS (engines, 2),
@@ -23,8 +26,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <dirent.h>
 #include <sys/stat.h>
 #include <time.h>
+#ifdef __APPLE__
+#include <sys/sysctl.h>
+#endif
 #include <unistd.h>
 
 #include "arc.h"
@@ -58,6 +65,12 @@ static struct {
   int ready;
   int tagger;           /* the tagger is linked and loaded */
   time_t started;
+  int kind;             /* arc_model_kind of the model folder: ARC_MODEL_V1 (Arc Mini) or ARC_MODEL_AT2 */
+  arc_at2** m;          /* ARC_MODEL_AT2: the engines (S.e unused) */
+  char at2_lookahead[8];   /* ARC_LOOKAHEAD: the default lookahead of v2 streams (70,6) */
+  int hindi_loaded;     /* v2: hindi/ loaded on every engine (ARC_HINDI) */
+  char static_dir[1200];   /* ARC_STATIC_DIR: files served at / (a demo page); "" = GET / answers the service JSON */
+  char samples_dir[1200];  /* ARC_SAMPLES_DIR: WAV / names files served at /samples/ */
 } S = {.mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER};
 
 static const char* env_or(const char* k, const char* d) {
@@ -86,6 +99,14 @@ static int acquire_engine(int timeout_s) {
 
 /* back to the server's state: no names list, no context, no memory */
 static void release_engine(int i) {
+  if (S.kind == ARC_MODEL_AT2) {
+    arc_at2_set_names(S.m[i], NULL, 0);
+    pthread_mutex_lock(&S.mu);
+    S.busy[i] = 0;
+    pthread_cond_signal(&S.cv);
+    pthread_mutex_unlock(&S.mu);
+    return;
+  }
   arc_engine* e = S.e[i];
   arc_set_names(e, NULL, 0);
   arc_set_context(e, NULL, NULL, 0, NULL, 0, NULL, NULL, 0);
@@ -101,6 +122,7 @@ static void release_engine(int i) {
 static int is_model_dir(const char* d) {
   char p[1300];
   struct stat st;
+  if (arc_model_kind(d) == ARC_MODEL_AT2) return 1;   /* Arc Transcriber v2: tags/tags.json (+ asr/, hindi/) */
   snprintf(p, sizeof p, "%s/config.json", d);
   if (stat(p, &st)) return 0;
   snprintf(p, sizeof p, "%s/model.q4.safetensors", d);
@@ -176,7 +198,8 @@ static void opt_set_str(cJSON* o, const char* k, const char* v) {
 static void add_query_opts(const http_req* r, cJSON* o) {
   static const char* K[] = {"model", "prompt", "names", "response_format", "language", "domain", "events", "words", "trunk",
                             "numbers", "link_names", "one_utterance", "beams", "terms", "topic", "tags", "tagger_domain",
-                            "sample_rate", "channels", "partials", "frames", "delay_ms", "lm_weight", NULL};
+                            "sample_rate", "channels", "partials", "frames", "delay_ms", "lm_weight",
+                            /* Arc Transcriber v2 */ "lookahead", "hindi", "hindi_every", "hindi_beam", "endpoint_ms", "live_tags", NULL};
   char v[4096];
   for (int i = 0; K[i]; ++i)
     if (http_query(r, K[i], v, sizeof v)) opt_set_str(o, K[i], v);
@@ -696,8 +719,202 @@ static cJSON* tagger_opts(const cJSON* opts) {
 }
 #endif
 
+/* ------------------------------------------------------------------ Arc Transcriber v2 (ARC_MODEL_AT2) */
+/* v2 utterance heads (one row each) as {head: {...}}: cls / soft -> label, p (soft: also every label's p); bin -> p;
+ * mbin / soft_mb -> labels at p >= 0.5 with their p; reg -> {label: value}. Word, frame and per-second heads are
+ * given as tags and events instead. */
+static cJSON* at2_heads_json(const arc_result* r, int i) {
+  const arc_head* h = NULL;
+  int nh = arc_utt_heads(r, i, &h);
+  cJSON* o = cJSON_CreateObject();
+  for (int k = 0; k < nh; ++k) {
+    const arc_head* x = &h[k];
+    if (x->rows != 1 || !strcmp(x->kind, "word") || !strcmp(x->kind, "wbin") || !strcmp(x->kind, "frame") ||
+        !strcmp(x->kind, "sec") || !strcmp(x->kind, "fbin"))
+      continue;
+    cJSON* y = cJSON_AddObjectToObject(o, x->head);
+    if (!strcmp(x->kind, "cls") || !strcmp(x->kind, "soft")) {
+      int b = 0;
+      for (int c = 1; c < x->n; ++c)
+        if (x->p[c] > x->p[b]) b = c;
+      cJSON_AddStringToObject(y, "label", x->label ? x->label : x->labels[b]);
+      add_num(y, "p", x->label ? x->label_p : x->p[b], 4);
+      if (!strcmp(x->kind, "soft")) {
+        cJSON* d = cJSON_AddObjectToObject(y, "dist");
+        for (int c = 0; c < x->n; ++c) add_num(d, x->labels[c], x->p[c], 4);
+      }
+    } else if (!strcmp(x->kind, "bin") && x->n == 1) {
+      add_num(y, "p", x->p[0], 4);
+    } else if (!strcmp(x->kind, "reg")) {
+      for (int c = 0; c < x->n; ++c) add_num(y, x->labels[c], x->p[c], 4);
+    } else {   /* bin with several labels, mbin, soft_mb */
+      for (int c = 0; c < x->n; ++c)
+        if (x->p[c] >= 0.5f) add_num(y, x->labels[c], x->p[c], 4);
+    }
+  }
+  return o;
+}
+
+/* one v2 utterance: the v1 segment shape (utt_json) plus names, events, heads and hindi */
+static cJSON* at2_utt_json(const arc_result* r, int i, int id) {
+  cJSON* o = utt_json(&r->utts[i], id);
+  cJSON_AddItemToObject(o, "names", names_json(r));
+  cJSON_AddItemToObject(o, "events", events_json(r->events, r->n_events));
+  cJSON_AddItemToObject(o, "heads", at2_heads_json(r, i));
+  add_str_or_null(o, "hindi", arc_utt_hindi(r, i));
+  return o;
+}
+
+static int at2_hindi_mode(const char* v, int def) {
+  if (!v || !*v) return def;
+  if (!strcmp(v, "off") || !strcmp(v, "0") || !strcmp(v, "false")) return ARC_AT2_HINDI_OFF;
+  if (!strcmp(v, "live")) return ARC_AT2_HINDI_LIVE;
+  return ARC_AT2_HINDI_FINAL;
+}
+
+static const char* at2_lookahead(const char* v) {
+  if (!v || !*v) return S.at2_lookahead;
+  if (!strcmp(v, "70,1") || !strcmp(v, "160") || !strcmp(v, "70_1")) return "70,1";
+  if (!strcmp(v, "70,6") || !strcmp(v, "560") || !strcmp(v, "70_6")) return "70,6";
+  return NULL;
+}
+
+/* a file through the live stream path (so long clips split into utterances), collected for the batch routes */
+typedef struct {
+  cJSON* segs;
+  cJSON* allw;
+  cJSON* names;
+  cJSON* events;
+  char* text;
+  size_t text_len;
+} at2_collect;
+
+static void at2_collect_out(const arc_at2_stream_out* out, void* user) {
+  at2_collect* c = user;
+  if (out->kind != ARC_AT2_OUT_FINAL || !out->r || !out->r->n_utts) return;
+  int id = cJSON_GetArraySize(c->segs);
+  cJSON* seg = at2_utt_json(out->r, 0, id);
+  cJSON* nm = cJSON_DetachItemFromObjectCaseSensitive(seg, "names");
+  cJSON* ev = cJSON_DetachItemFromObjectCaseSensitive(seg, "events");
+  cJSON* it;
+  while ((it = cJSON_DetachItemFromArray(nm, 0))) cJSON_AddItemToArray(c->names, it);
+  while ((it = cJSON_DetachItemFromArray(ev, 0))) cJSON_AddItemToArray(c->events, it);
+  cJSON_Delete(nm);
+  cJSON_Delete(ev);
+  cJSON_AddItemToArray(c->segs, seg);
+  const arc_utt* u = &out->r->utts[0];
+  for (int k = 0; k < u->n_words; ++k) {
+    cJSON* x = cJSON_CreateObject();
+    cJSON_AddStringToObject(x, "word", u->words[k].text);
+    add_num(x, "start", u->words[k].start, 3);
+    add_num(x, "end", u->words[k].end, 3);
+    if (u->words[k].tag) cJSON_AddStringToObject(x, "tag", u->words[k].tag);
+    cJSON_AddNumberToObject(x, "segment", id);
+    cJSON_AddItemToArray(c->allw, x);
+  }
+  size_t l = strlen(u->text ? u->text : "");
+  if (l) {
+    c->text = realloc(c->text, c->text_len + l + 2);
+    if (c->text_len) c->text[c->text_len++] = ' ';
+    memcpy(c->text + c->text_len, u->text, l + 1);
+    c->text_len += l;
+  }
+}
+
+static char* transcribe_at2(const float* pcm, size_t n, const cJSON* opts, const char* default_format, const char** ctype, outcome* oc) {
+  const char* fmt = opt_str(opts, "response_format");
+  if (!fmt || !*fmt) fmt = default_format;
+  if (strcmp(fmt, "json") && strcmp(fmt, "text") && strcmp(fmt, "verbose_json")) {
+    fail(oc, 400, "invalid_request_error", "response_format (Arc Transcriber v2): json | text | verbose_json");
+    return NULL;
+  }
+  const char* lang = opt_str(opts, "language");
+  if (lang && *lang && strncasecmp(lang, "en", 2)) {
+    fail(oc, 400, "invalid_request_error", "Arc Transcriber v2 transcribes English only (language=en; Hindi is a translation: hindi=final)");
+    return NULL;
+  }
+  const char* la = at2_lookahead(opt_str(opts, "lookahead"));
+  if (!la) { fail(oc, 400, "invalid_request_error", "lookahead: 70,6 | 70,1"); return NULL; }
+  names_t nl;
+  char err[512];
+  if (names_parse(cJSON_GetObjectItemCaseSensitive(opts, "names"), &nl, err, sizeof err)) {
+    fail(oc, 400, "invalid_request_error", err);
+    return NULL;
+  }
+  int wi = acquire_engine(S.queue_timeout_s);
+  if (wi < 0) {
+    names_free(&nl);
+    fail(oc, 503, "server_busy", "all transcription workers are busy; retry");
+    return NULL;
+  }
+  arc_at2* m = S.m[wi];
+  at2_collect c = {cJSON_CreateArray(), cJSON_CreateArray(), cJSON_CreateArray(), cJSON_CreateArray(), NULL, 0};
+  arc_at2_stream_config sc = {.lookahead = la,
+                              .endpoint_ms = opt_int(opts, "endpoint_ms", 0),
+                              .hindi = S.hindi_loaded ? at2_hindi_mode(opt_str(opts, "hindi"), ARC_AT2_HINDI_FINAL) : ARC_AT2_HINDI_OFF,
+                              .no_names = !opt_bool(opts, "link_names", 1),
+                              .no_events = !opt_bool(opts, "events", 1),
+                              .on_output = at2_collect_out,
+                              .user = &c};
+  if (sc.hindi == ARC_AT2_HINDI_LIVE) sc.hindi = ARC_AT2_HINDI_FINAL;
+  double t0 = http_now_ms();
+  int rc = nl.n ? arc_at2_set_names(m, nl.e, nl.n) : 0;
+  arc_at2_stream* st = rc ? NULL : arc_at2_stream_open(m, &sc);
+  if (st) {
+    for (size_t off = 0; off < n && !rc; off += 16000) rc = arc_at2_stream_push(st, pcm + off, n - off < 16000 ? n - off : 16000);
+    if (!rc) rc = arc_at2_stream_finish(st);
+  } else rc = -1;
+  if (rc) snprintf(err, sizeof err, "transcription failed: %s", arc_last_error());
+  arc_at2_stream_close(st);
+  release_engine(wi);
+  names_free(&nl);
+  double wall = http_now_ms() - t0;
+  char* body = NULL;
+  if (rc) {
+    fail(oc, 500, "server_error", err);
+  } else {
+    double audio_s = (double)n / ARC_SAMPLE_RATE;
+    *ctype = "application/json";
+    if (!strcmp(fmt, "text")) {
+      body = malloc(c.text_len + 2);
+      sprintf(body, "%s\n", c.text ? c.text : "");
+      *ctype = "text/plain; charset=utf-8";
+    } else {
+      cJSON* out = cJSON_CreateObject();
+      if (!strcmp(fmt, "verbose_json")) {
+        cJSON_AddStringToObject(out, "task", "transcribe");
+        cJSON_AddStringToObject(out, "language", "english");
+        add_num(out, "duration", audio_s, 3);
+      }
+      cJSON_AddStringToObject(out, "text", c.text ? c.text : "");
+      if (!strcmp(fmt, "verbose_json")) {
+        cJSON_AddItemToObject(out, "segments", c.segs), c.segs = NULL;
+        cJSON_AddItemToObject(out, "words", c.allw), c.allw = NULL;
+        cJSON_AddItemToObject(out, "names", c.names), c.names = NULL;
+        cJSON_AddItemToObject(out, "events", c.events), c.events = NULL;
+        cJSON_AddStringToObject(out, "lookahead", la);
+        add_num(out, "wall_ms", wall, 1);
+      }
+      cJSON_AddStringToObject(out, "model", S.model_id);
+      cJSON* us = cJSON_AddObjectToObject(out, "usage");
+      cJSON_AddStringToObject(us, "type", "duration");
+      cJSON_AddNumberToObject(us, "seconds", ceil(audio_s));
+      body = cJSON_PrintUnformatted(out);
+      cJSON_Delete(out);
+    }
+    oc->status = 200;
+  }
+  cJSON_Delete(c.segs);
+  cJSON_Delete(c.allw);
+  cJSON_Delete(c.names);
+  cJSON_Delete(c.events);
+  free(c.text);
+  return body;
+}
+
 /* Transcribe one clip with the request's options; returns the response body (malloc'd) and its content type. */
 static char* transcribe(const float* pcm, size_t n, const cJSON* opts, const char* default_format, const char** ctype, outcome* oc) {
+  if (S.kind == ARC_MODEL_AT2) return transcribe_at2(pcm, n, opts, default_format, ctype, oc);
   const char* fmt = opt_str(opts, "response_format");
   if (!fmt || !*fmt) fmt = default_format;
   if (strcmp(fmt, "json") && strcmp(fmt, "text") && strcmp(fmt, "verbose_json") && strcmp(fmt, "srt") && strcmp(fmt, "vtt") &&
@@ -1429,6 +1646,243 @@ done:
   release_engine(wi);
 }
 
+/* WS /v1/realtime on an Arc Transcriber v2 model: the same envelope as v1 (session.created, transcript.partial,
+ * transcript.final, session.closed, error) with v2 fields, plus transcript.live (provisional tags and the live Hindi
+ * line) and session.stats. Query: lookahead (70,6 | 70,1), hindi (final | live | off), hindi_every (s),
+ * endpoint_ms, live_tags, names. */
+typedef struct {
+  int fd;
+  arc_at2_stream* st;
+  double last_stats;   /* audio_s of the last session.stats */
+  double t_open;
+} at2_rt;
+
+static void at2_stats(at2_rt* c, cJSON* o) {
+  double cs = 0, as = 0;
+  arc_at2_stream_stats(c->st, &cs, &as);
+  cJSON* x = cJSON_AddObjectToObject(o, "stats");
+  add_num(x, "audio_s", as, 3);
+  add_num(x, "compute_s", cs, 3);
+  add_num(x, "rtf", as > 0 ? cs / as : 0, 3);
+}
+
+static cJSON* at2_words_plain(const arc_ext_word* w, int n) {
+  cJSON* a = cJSON_CreateArray();
+  for (int i = 0; i < n; ++i) {
+    cJSON* x = cJSON_CreateObject();
+    cJSON_AddStringToObject(x, "word", w[i].text);
+    add_num(x, "start", w[i].start, 3);
+    add_num(x, "end", w[i].end, 3);
+    cJSON_AddItemToArray(a, x);
+  }
+  return a;
+}
+
+static void at2_on_stream(const arc_at2_stream_out* out, void* user) {
+  at2_rt* c = user;
+  cJSON* o = cJSON_CreateObject();
+  if (out->kind == ARC_AT2_OUT_PARTIAL) {
+    cJSON_AddStringToObject(o, "type", "transcript.partial");
+    cJSON_AddNumberToObject(o, "utterance", out->id);
+    cJSON_AddStringToObject(o, "text", out->text ? out->text : "");
+    add_num(o, "start", out->start, 3);
+    add_num(o, "end", out->end, 3);
+    cJSON_AddItemToObject(o, "words", at2_words_plain(out->words, out->n_words));
+  } else if (out->kind == ARC_AT2_OUT_LIVE) {
+    cJSON_AddStringToObject(o, "type", "transcript.live");
+    cJSON_AddNumberToObject(o, "utterance", out->id);
+    if (out->r && out->r->n_utts) {
+      cJSON* u = utt_json(&out->r->utts[0], -1);
+      cJSON_AddItemToObject(u, "names", names_json(out->r));
+      cJSON* it = u->child;
+      while (it) {
+        cJSON* next = it->next;
+        cJSON_AddItemToObject(o, it->string, cJSON_DetachItemViaPointer(u, it));
+        it = next;
+      }
+      cJSON_Delete(u);
+    } else {
+      cJSON_AddStringToObject(o, "text", out->text ? out->text : "");
+      cJSON_AddItemToObject(o, "words", at2_words_plain(out->words, out->n_words));
+    }
+    if (out->hindi) {
+      cJSON* h = cJSON_AddObjectToObject(o, "hindi");
+      cJSON_AddStringToObject(h, "text", out->hindi);
+      cJSON_AddStringToObject(h, "stable", out->hindi_stable ? out->hindi_stable : "");
+    }
+    add_num(o, "ms", out->ms, 1);
+  } else {
+    cJSON_AddStringToObject(o, "type", "transcript.final");
+    cJSON_AddNumberToObject(o, "utterance", out->id);
+    if (out->r && out->r->n_utts) {
+      cJSON* u = at2_utt_json(out->r, 0, -1);
+      cJSON* it = u->child;
+      while (it) {
+        cJSON* next = it->next;
+        cJSON_AddItemToObject(o, it->string, cJSON_DetachItemViaPointer(u, it));
+        it = next;
+      }
+      cJSON_Delete(u);
+    }
+    add_num(o, "ms", out->ms, 1);
+  }
+  add_num(o, "audio_s", out->audio_s, 3);
+  if (out->kind != ARC_AT2_OUT_PARTIAL) at2_stats(c, o);
+  ws_obj(c->fd, o);
+}
+
+static int at2_push_pcm16(at2_rt* c, const unsigned char* d, size_t n) {
+  size_t ns = n / 2;
+  if (!ns) return 0;
+  float* x = malloc(sizeof(float) * ns);
+  for (size_t i = 0; i < ns; ++i) x[i] = (int16_t)(d[2 * i] | d[2 * i + 1] << 8) / 32768.0f;
+  int rc = arc_at2_stream_push(c->st, x, ns);
+  free(x);
+  double cs = 0, as = 0;
+  arc_at2_stream_stats(c->st, &cs, &as);
+  if (as - c->last_stats >= 2.0) {   /* every 2 s of audio */
+    c->last_stats = as;
+    cJSON* o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "type", "session.stats");
+    at2_stats(c, o);
+    add_num(o, "wall_s", (http_now_ms() - c->t_open) / 1000.0, 3);
+    ws_obj(c->fd, o);
+  }
+  return rc;
+}
+
+static int at2_apply_session(arc_at2* m, const cJSON* ses, char* err, size_t el, int* n_names) {
+  const cJSON* v = cJSON_GetObjectItemCaseSensitive(ses, "names");
+  if (!v) return 0;
+  names_t nl;
+  if (names_parse(v, &nl, err, el)) return -1;
+  int rc = arc_at2_set_names(m, nl.e, nl.n);
+  if (n_names) *n_names = nl.n;
+  names_free(&nl);
+  if (rc) snprintf(err, el, "names: %s", arc_last_error());
+  return rc;
+}
+
+static void handle_realtime_at2(http_req* r) {
+  cJSON* q = cJSON_CreateObject();
+  add_query_opts(r, q);
+  int rate = opt_int(q, "sample_rate", 16000);
+  const char* la = at2_lookahead(opt_str(q, "lookahead"));
+  if (rate != ARC_SAMPLE_RATE || !la) {
+    cJSON_Delete(q);
+    http_respond_error(r, 400, "invalid_request_error", !la ? "lookahead: 70,6 | 70,1" : "realtime audio is 16 kHz mono PCM16 (sample_rate=16000)");
+    return;
+  }
+  int wi = acquire_engine(atoi(env_or("ARC_STREAM_WAIT_S", "5")));
+  if (wi < 0) {
+    cJSON_Delete(q);
+    http_respond_error(r, 503, "server_busy", "all workers are busy; retry");
+    return;
+  }
+  arc_at2* m = S.m[wi];
+  char err[512] = "";
+  int n_names = 0;
+  if (at2_apply_session(m, q, err, sizeof err, &n_names)) {
+    release_engine(wi);
+    cJSON_Delete(q);
+    http_respond_error(r, 400, "invalid_request_error", "%s", err);
+    return;
+  }
+  at2_rt ctx = {.fd = r->fd, .t_open = http_now_ms()};
+  const char* every = opt_str(q, "hindi_every");
+  arc_at2_stream_config sc = {.lookahead = la,
+                              .endpoint_ms = opt_int(q, "endpoint_ms", 0),
+                              .hindi = S.hindi_loaded ? at2_hindi_mode(opt_str(q, "hindi"), ARC_AT2_HINDI_FINAL) : ARC_AT2_HINDI_OFF,
+                              .hindi_beam = opt_int(q, "hindi_beam", 0),
+                              .live_every_s = every ? (float)atof(every) : 1.0f,
+                              .live_tags = opt_bool(q, "live_tags", 0),
+                              .no_names = !opt_bool(q, "link_names", 1),
+                              .no_events = !opt_bool(q, "events", 1),
+                              .on_output = at2_on_stream,
+                              .user = &ctx};
+  if (sc.live_every_s < 0.25f) sc.live_every_s = 0.25f;
+  cJSON_Delete(q);
+  double t_open = http_now_ms();
+  arc_at2_stream* st = arc_at2_stream_open(m, &sc);
+  double open_ms = http_now_ms() - t_open;
+  if (!st) {
+    snprintf(err, sizeof err, "%s", arc_last_error());
+    release_engine(wi);
+    http_respond_error(r, 500, "server_error", "stream: %s", err);
+    return;
+  }
+  ctx.st = st;
+  if (ws_accept(r)) goto done;
+  {
+    cJSON* o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "type", "session.created");
+    cJSON_AddStringToObject(o, "model", S.model_id);
+    cJSON_AddStringToObject(o, "model_kind", "arc-transcriber-v2");
+    cJSON_AddNumberToObject(o, "sample_rate", ARC_SAMPLE_RATE);
+    cJSON_AddStringToObject(o, "audio_format", "pcm16");
+    cJSON_AddStringToObject(o, "lookahead", la);
+    cJSON_AddNumberToObject(o, "chunk_ms", !strcmp(la, "70,1") ? 160 : 560);
+    cJSON_AddStringToObject(o, "hindi", sc.hindi == ARC_AT2_HINDI_LIVE ? "live" : sc.hindi == ARC_AT2_HINDI_FINAL ? "final" : "off");
+    add_num(o, "hindi_every", sc.live_every_s, 2);
+    cJSON_AddNumberToObject(o, "threads", S.threads);
+    cJSON_AddNumberToObject(o, "names", n_names);
+    add_num(o, "open_ms", open_ms, 1);
+    ws_obj(r->fd, o);
+  }
+  for (;;) {
+    unsigned char* data;
+    size_t len;
+    int op = ws_recv(r->fd, &data, &len, (size_t)16 << 20);
+    if (op < 0 || op == WS_CLOSE) break;
+    if (op == WS_BINARY) {
+      if (at2_push_pcm16(&ctx, data, len)) ws_err(r->fd, arc_last_error());
+      free(data);
+      continue;
+    }
+    cJSON* msg = cJSON_Parse((const char*)data);
+    free(data);
+    if (!msg) { ws_err(r->fd, "invalid JSON"); continue; }
+    const char* t = opt_str(msg, "type");
+    if (!t) t = "";
+    if (!strcmp(t, "input_audio_buffer.append")) {
+      const char* a = opt_str(msg, "audio");
+      size_t bl = 0;
+      unsigned char* b = a ? b64_decode(a, strlen(a), &bl) : NULL;
+      if (!b) ws_err(r->fd, "audio: base64 PCM16 expected");
+      else if (at2_push_pcm16(&ctx, b, bl)) ws_err(r->fd, arc_last_error());
+      free(b);
+    } else if (!strcmp(t, "input_audio_buffer.commit")) {
+      if (arc_at2_stream_end_turn(st)) ws_err(r->fd, arc_last_error());
+    } else if (!strcmp(t, "session.update")) {
+      const cJSON* ses = cJSON_GetObjectItemCaseSensitive(msg, "session");
+      int nn = 0;
+      if (at2_apply_session(m, ses ? ses : msg, err, sizeof err, &nn)) ws_err(r->fd, err);
+      else {
+        cJSON* o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "type", "session.updated");
+        cJSON_AddNumberToObject(o, "names", nn);
+        ws_obj(r->fd, o);
+      }
+    } else if (!strcmp(t, "input_audio_buffer.finish") || !strcmp(t, "session.close")) {
+      arc_at2_stream_finish(st);
+      cJSON* o = cJSON_CreateObject();
+      cJSON_AddStringToObject(o, "type", "session.closed");
+      at2_stats(&ctx, o);
+      ws_obj(r->fd, o);
+      ws_close(r->fd, 1000, "done");
+      cJSON_Delete(msg);
+      break;
+    } else {
+      ws_err(r->fd, "unknown type (input_audio_buffer.append | input_audio_buffer.commit | input_audio_buffer.finish | "
+                    "session.update | session.close), or send binary PCM16 frames");
+    }
+    cJSON_Delete(msg);
+  }
+done:
+  arc_at2_stream_close(st);
+  release_engine(wi);
+}
+
 /* Snowflake service functions (SPCS): {"data": [[row, audio, options_json?], ...]} -> {"data": [[row, verbose_json], ...]}.
  * audio: a path under ARC_FILE_ROOT (a stage mounted as a volume, e.g. /stage/calls/a.wav) or base64 bytes.
  *   CREATE FUNCTION arc_transcribe(path VARCHAR) RETURNS VARIANT SERVICE=arc ENDPOINT=api AS '/v1/snowflake/transcribe'; */
@@ -1538,6 +1992,44 @@ static void send_file(http_req* r, const char* path, const char* ctype) {
   free(s);
 }
 
+/* ARC_STATIC_DIR / ARC_SAMPLES_DIR: plain files (no subfolders, no dot files); "/" = index.html; samples: "/" = a JSON
+ * list of the folder's .wav / .json / .txt files. 1 when answered. */
+static int serve_static(http_req* r, const char* dir, const char* p, int listing) {
+  const char* name = p[0] == '/' ? p + 1 : p;
+  if (!*name) {
+    if (!listing) name = "index.html";
+    else {
+      cJSON* a = cJSON_CreateArray();
+      char cmd[1300];
+      snprintf(cmd, sizeof cmd, "%s", dir);
+      DIR* d = opendir(cmd);
+      struct dirent* de;
+      while (d && (de = readdir(d))) {
+        const char* x = strrchr(de->d_name, '.');
+        if (de->d_name[0] != '.' && x && (!strcmp(x, ".wav") || !strcmp(x, ".json") || !strcmp(x, ".txt")))
+          cJSON_AddItemToArray(a, cJSON_CreateString(de->d_name));
+      }
+      if (d) closedir(d);
+      respond_obj(r, 200, a);
+      return 1;
+    }
+  }
+  if (name[0] == '.' || strchr(name, '/') || strstr(name, "..")) return 0;
+  const char* x = strrchr(name, '.');
+  if (!x) return 0;
+  const char* ct = !strcmp(x, ".html") ? "text/html; charset=utf-8" : !strcmp(x, ".js") ? "text/javascript; charset=utf-8"
+                 : !strcmp(x, ".css") ? "text/css; charset=utf-8" : !strcmp(x, ".wav") ? "audio/wav"
+                 : !strcmp(x, ".json") ? "application/json" : !strcmp(x, ".txt") ? "text/plain; charset=utf-8"
+                 : !strcmp(x, ".svg") ? "image/svg+xml" : NULL;
+  if (!ct) return 0;
+  char path[2400];
+  snprintf(path, sizeof path, "%s/%s", dir, name);
+  struct stat st;
+  if (stat(path, &st) || !S_ISREG(st.st_mode)) return 0;
+  send_file(r, path, ct);
+  return 1;
+}
+
 static void handler(http_req* r, void* user) {
   (void)user;
   const char* p = r->path;
@@ -1553,6 +2045,7 @@ static void handler(http_req* r, void* user) {
     handle_models(r, p + 11);
   } else if (!strcmp(p, "/v1/realtime")) {
     if (!http_is_ws_upgrade(r)) http_respond_error(r, 400, "invalid_request_error", "WebSocket upgrade required");
+    else if (S.kind == ARC_MODEL_AT2) handle_realtime_at2(r);
     else handle_realtime(r);
   } else if (!strcmp(p, "/v1/audio/transcriptions")) {
     if (!post) http_respond_error(r, 405, "invalid_request_error", "use POST");
@@ -1580,6 +2073,8 @@ static void handler(http_req* r, void* user) {
     http_respond_json(r, 200, b);
   } else if (get && !strcmp(p, "/openapi.yaml")) {
     send_file(r, env_or("ARC_OPENAPI", "/opt/arc/openapi.yaml"), "application/yaml");
+  } else if (get && S.static_dir[0] && serve_static(r, S.static_dir, p, 0)) {
+  } else if (get && S.samples_dir[0] && !strncmp(p, "/samples/", 9) && serve_static(r, S.samples_dir, p + 8, 1)) {
   } else if (get && !strcmp(p, "/")) {
     char b[512];
     snprintf(b, sizeof b, "{\"service\":\"%s\",\"model\":\"%s\",\"version\":\"%s\",\"libarc\":\"%s\",\"openapi\":\"/openapi.yaml\"}",
@@ -1609,10 +2104,17 @@ int main(int argc, char** argv) {
     else if (!strcmp(argv[i], "--model") && i + 1 < argc) model = argv[++i];
     else if (!strcmp(argv[i], "--lm") && i + 1 < argc) lm = argv[++i];
     else if (!strcmp(argv[i], "--lm-weight") && i + 1 < argc) lm_w = argv[++i];
+    else if (!strcmp(argv[i], "--threads") && i + 1 < argc) setenv("ARC_THREADS", argv[++i], 1);
+    else if (!strcmp(argv[i], "--workers") && i + 1 < argc) setenv("ARC_WORKERS", argv[++i], 1);
+    else if (!strcmp(argv[i], "--lookahead") && i + 1 < argc) setenv("ARC_LOOKAHEAD", argv[++i], 1);
+    else if (!strcmp(argv[i], "--hindi") && i + 1 < argc) setenv("ARC_HINDI", argv[++i], 1);
+    else if (!strcmp(argv[i], "--static") && i + 1 < argc) setenv("ARC_STATIC_DIR", argv[++i], 1);
+    else if (!strcmp(argv[i], "--samples") && i + 1 < argc) setenv("ARC_SAMPLES_DIR", argv[++i], 1);
     else if (!strcmp(argv[i], "--healthcheck")) return http_healthcheck(atoi(port_s), "/v1/health/ready");
     else if (!strcmp(argv[i], "--version")) { printf("arc-serve %s (libarc %s)\n", ARC_DEPLOY_VERSION, arc_version()); return 0; }
     else {
-      fprintf(stderr, "usage: %s [serve] [--port N] [--host ADDR] [--model DIR] [--lm FILE.arclm] [--lm-weight W]\n", argv[0]);
+      fprintf(stderr, "usage: %s [serve] [--port N] [--host ADDR] [--model DIR] [--lm FILE.arclm] [--lm-weight W] [--threads N]\n"
+                      "       [--workers N] [--lookahead 70,6|70,1] [--hindi int8|fp32|off] [--static DIR] [--samples DIR]\n", argv[0]);
       return 2;
     }
   }
@@ -1621,18 +2123,28 @@ int main(int argc, char** argv) {
     return 1;
   }
   if (find_model_dir(model, S.model_dir, sizeof S.model_dir)) {
-    fprintf(stderr, "arc-serve: no Arc Mini folder (config.json, model.q4.safetensors, moonshine-streaming-tiny/) at %s; set "
+    fprintf(stderr, "arc-serve: no Arc Mini folder (config.json, model.q4.safetensors, moonshine-streaming-tiny/) or Arc Transcriber v2 folder (tags/, asr/) at %s; set "
                     "ARC_MODEL_DIR or mount the weights at /opt/ml/model or /repository\n", model || getenv("ARC_MODEL_DIR") ? S.model_dir : "the default paths");
     return 1;
   }
-  snprintf(S.model_id, sizeof S.model_id, "%s", env_or("ARC_MODEL_ID", "arc-mini"));
+  S.kind = arc_model_kind(S.model_dir) == ARC_MODEL_AT2 ? ARC_MODEL_AT2 : ARC_MODEL_V1;
+  snprintf(S.model_id, sizeof S.model_id, "%s", env_or("ARC_MODEL_ID", S.kind == ARC_MODEL_AT2 ? "arc-transcriber-v2" : "arc-mini"));
+  snprintf(S.static_dir, sizeof S.static_dir, "%s", env_or("ARC_STATIC_DIR", ""));
+  snprintf(S.samples_dir, sizeof S.samples_dir, "%s", env_or("ARC_SAMPLES_DIR", ""));
   snprintf(S.domain, sizeof S.domain, "%s", env_or("ARC_DOMAIN", "unknown"));
   long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
   if (ncpu < 1) ncpu = 1;
-  S.workers = atoi(env_or("ARC_WORKERS", "2"));
+  S.workers = atoi(env_or("ARC_WORKERS", S.kind == ARC_MODEL_AT2 ? "1" : "2"));
   if (S.workers < 1) S.workers = 1;
   if (S.workers > 64) S.workers = 64;
   S.threads = atoi(env_or("ARC_THREADS", "0"));
+#ifdef __APPLE__
+  {   /* Apple silicon: the performance cores only (efficiency cores slow the encoder's parallel ops down) */
+    int pc = 0;
+    size_t len = sizeof pc;
+    if (S.threads <= 0 && !sysctlbyname("hw.perflevel0.physicalcpu", &pc, &len, NULL, 0) && pc > 0) ncpu = pc;
+  }
+#endif
   if (S.threads <= 0) S.threads = (int)(ncpu / S.workers) > 0 ? (int)(ncpu / S.workers) : 1;
   S.max_audio_s = atof(env_or("ARC_MAX_AUDIO_S", "900"));
   S.queue_timeout_s = atoi(env_or("ARC_QUEUE_TIMEOUT_S", "60"));
@@ -1649,7 +2161,46 @@ int main(int argc, char** argv) {
   double t0 = http_now_ms();
   S.e = calloc((size_t)S.workers, sizeof *S.e);
   S.busy = calloc((size_t)S.workers, sizeof *S.busy);
-  for (int i = 0; i < S.workers; ++i) {
+  if (S.kind == ARC_MODEL_AT2) {
+    const char* la = env_or("ARC_LOOKAHEAD", "70,6");
+    const char* hm = env_or("ARC_HINDI", "int8");
+    snprintf(S.at2_lookahead, sizeof S.at2_lookahead, "%s", la);
+    if (strcmp(la, "70,6") && strcmp(la, "70,1")) {
+      fprintf(stderr, "arc-serve: ARC_LOOKAHEAD must be 70,6 or 70,1\n");
+      return 1;
+    }
+    S.m = calloc((size_t)S.workers, sizeof *S.m);
+    for (int i = 0; i < S.workers; ++i) {
+      char err[512];
+      if (!(S.m[i] = arc_at2_create(S.model_dir, S.threads, err, sizeof err))) {
+        fprintf(stderr, "arc-serve: %s: %s\n", S.model_dir, err);
+        return 1;
+      }
+      arc_at2_set_lookahead(S.m[i], la);
+      if (strcmp(hm, "off")) {
+        arc_at2_hindi_config hc;
+        arc_at2_hindi_config_default(&hc);
+        hc.threads = S.threads;
+        hc.int8 = strcmp(hm, "fp32") != 0;
+        if (arc_at2_set_hindi(S.m[i], 1, &hc, err, sizeof err)) fprintf(stderr, "arc-serve: no Hindi (%s)\n", err);
+        else S.hindi_loaded = 1;
+      }
+      /* open the ASR now (the first stream would otherwise wait for it): a one-second silent stream */
+      arc_at2_stream_config sc = {.lookahead = la};
+      arc_at2_stream* st = arc_at2_stream_open(S.m[i], &sc);
+      if (!st) {
+        fprintf(stderr, "arc-serve: %s/asr: %s\n", S.model_dir, arc_last_error());
+        return 1;
+      }
+      float* z = calloc(16000, sizeof(float));
+      arc_at2_stream_push(st, z, 16000);
+      arc_at2_stream_finish(st);
+      arc_at2_stream_close(st);
+      free(z);
+    }
+    fprintf(stderr, "arc-serve: Arc Transcriber v2, lookahead %s, Hindi %s\n", la, S.hindi_loaded ? hm : "off");
+  }
+  for (int i = 0; i < S.workers && S.kind != ARC_MODEL_AT2; ++i) {
     char err[512];
     S.e[i] = arc_create(S.model_dir, S.threads, err, sizeof err);
     if (!S.e[i]) {

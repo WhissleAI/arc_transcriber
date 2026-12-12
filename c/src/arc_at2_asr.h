@@ -51,4 +51,28 @@ const char* arc_at2_asr_piece(const arc_at2_asr* a, int id);
 /* chunk geometry of the opened lookahead (mel frames) */
 void arc_at2_asr_geometry(const arc_at2_asr* a, int* first, int* shift, int* pre, int* d_model, int* n_mels);
 
+/* Live streaming over one continuous audio stream (no per-utterance reset): audio in any chunk size, the log-mel front
+ * end computed incrementally (a frame once its 512-sample window is in), full encoder chunks run as soon as their mel
+ * frames are in, greedy RNNT over each chunk's new frames. arc_at2_asr_stream_finish appends tail_pad_s of silence and
+ * runs the short last chunk, so a finished stream of one clip gives exactly arc_at2_asr_run's tokens and H.
+ * Frame / token indices are absolute (from the stream start); arc_at2_asr_stream_trim drops what callers no longer
+ * need (H before a frame, tokens before an index), so memory stays bounded in long sessions. */
+typedef struct arc_at2_asr_stream arc_at2_asr_stream;
+arc_at2_asr_stream* arc_at2_asr_stream_open(arc_at2_asr* a);
+void arc_at2_asr_stream_close(arc_at2_asr_stream* s);
+int arc_at2_asr_stream_push(arc_at2_asr_stream* s, const float* pcm, size_t n);   /* 0 / -1 (arc_geterr) */
+int arc_at2_asr_stream_finish(arc_at2_asr_stream* s);                              /* tail pad + last chunk; 0 / -1 */
+/* encoder frames so far (absolute count) and H row of absolute frame t (t >= the trim point), NULL if trimmed */
+int arc_at2_asr_stream_frames(const arc_at2_asr_stream* s);
+const float* arc_at2_asr_stream_H(const arc_at2_asr_stream* s, int t);
+/* tokens so far (absolute count); token i's id and encoder frame (i >= the trim point) */
+int arc_at2_asr_stream_tokens(const arc_at2_asr_stream* s);
+int arc_at2_asr_stream_token(const arc_at2_asr_stream* s, int i, int* frame);
+double arc_at2_asr_stream_audio_s(const arc_at2_asr_stream* s);   /* input seconds pushed (without the tail pad) */
+void arc_at2_asr_stream_trim(arc_at2_asr_stream* s, int frame, int token);
+/* tokens [t0, t1) -> words (the contract's rule: a U+2581 piece opens a word), times in stream seconds, clamped to the
+ * audio pushed. *words malloc'd (arc_at2_asr_words_free). Returns the word count. */
+int arc_at2_asr_stream_words(const arc_at2_asr_stream* s, int t0, int t1, arc_at2_word** words);
+void arc_at2_asr_words_free(arc_at2_word* w, int n);
+
 #endif

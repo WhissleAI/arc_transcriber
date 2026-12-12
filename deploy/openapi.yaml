@@ -19,6 +19,12 @@ info:
       overlaps most, as arc_transcriber's lines). From Arc's own heads: the slot state machine ("S1", "S2" ...), or the
       TrackBank over the voice embedding ("T1", "T2" ...) in the domains Arc's config names (meeting, news, talk: voice;
       nhl, cricket, esports, court_appellate: fused); `diarization` overrides. Present when `trunk` is on.
+    * Arc Transcriber v2 (a model folder with `tags/` and `asr/`, served by a build with ONNX Runtime, `make -C deploy
+      ARC_ORT=...`): the same routes and envelopes, with v2 fields: segments and realtime finals add `names` (linked to
+      the session's list), `events`, `heads` (every utterance-level v2 head, `HeadsV2`) and `hindi` (the utterance in
+      Hindi). Tags are the v2 labels (`entity.mention.person`, `entity.number.percent`, `safety.pii.*`,
+      `safety.toxicity.*`, `claim`). Batch formats: `json`, `text`, `verbose_json`. Realtime adds `transcript.live`
+      and `session.stats`. Fields marked "v2" exist only there; the Arc Mini contract is unchanged.
   license:
     name: CC BY-NC 4.0 with the Whissle terms (commercial licences from Whissle Inc.)
     url: https://github.com/WhissleAI/arc_transcriber/blob/main/LICENSE
@@ -83,6 +89,19 @@ paths:
         events), `frame` (with `frames=1`: every 100 ms), `session.updated`, `session.closed`, `error`.
         Combined image: `transcript.final` also has `arc_tags` (the tagger's poll output for that utterance).
         One session holds one engine (`ARC_WORKERS`); when all are busy the upgrade is refused with 503.
+
+        **v2** (Arc Transcriber v2 model): the cache-aware ASR runs chunk by chunk as audio arrives (`lookahead`), an
+        utterance closes after `endpoint_ms` without a new word, then the tag layer, names linker and Hindi head run on
+        it. Messages: `session.created` (+ `model_kind`, `lookahead`, `chunk_ms`, `hindi`, `hindi_every`, `threads`,
+        `open_ms`); `transcript.partial` (`utterance`, `text`, `start`, `end`, `words`: the RNNT's words so far, which
+        are not revised: only the last word can still grow); `transcript.live` (every `hindi_every` s of audio while
+        an utterance is open, with `hindi=live` or `live_tags=1`: provisional `tags`, `words` with tags, `names`,
+        intent / act on the words so far, and `hindi: {text, stable}`, where `stable` is the prefix two consecutive
+        re-translations agreed on (local agreement 2), never retracted until the final); `transcript.final` (a
+        `Segment` with the v2 fields `names`, `events`, `heads`, `hindi`, plus `ms`: wall ms of tags + names + Hindi);
+        `session.stats` (every 2 s of audio: `stats: {audio_s, compute_s, rtf}`; finals and live records carry it too);
+        `session.updated` (+ `names`: the list size); `session.closed` (+ `stats`). No `transcript.endpoint`,
+        `transcript.tags`, `event` or `frame` messages; `session.update` takes `names` only.
       parameters:
         - {name: domain, in: query, schema: {type: string, default: unknown}}
         - {name: sample_rate, in: query, schema: {type: integer, enum: [16000]}}
@@ -95,6 +114,13 @@ paths:
         - {name: names, in: query, schema: {type: string}, description: JSON array or comma-separated names to bias toward}
         - {name: tags, in: query, schema: {type: boolean, default: true}, description: combined image only}
         - {name: diarization, in: query, schema: {$ref: '#/components/schemas/Diarization'}}
+        - {name: lookahead, in: query, schema: {type: string, enum: ['70,6', '70,1'], default: '70,6'}, description: 'v2: ASR chunk, 560 ms or 160 ms (lower latency, about twice the compute); a change from the engine''s current one reloads the ASR (about 1 s)'}
+        - {name: hindi, in: query, schema: {type: string, enum: [final, live, 'off'], default: final}, description: 'v2: Hindi per final utterance (beam 4), also re-translated live (greedy, transcript.live), or none'}
+        - {name: hindi_every, in: query, schema: {type: number, default: 1.0, minimum: 0.25}, description: 'v2: seconds of audio between transcript.live records'}
+        - {name: hindi_beam, in: query, schema: {type: integer, default: 4}, description: 'v2: beam of the final translation'}
+        - {name: endpoint_ms, in: query, schema: {type: integer, default: 640}, description: 'v2: pause without a new word that closes an utterance'}
+        - {name: live_tags, in: query, schema: {type: boolean, default: false}, description: 'v2: transcript.live records (provisional tags) without live Hindi'}
+        - {name: link_names, in: query, schema: {type: boolean, default: true}, description: 'v2: link entity spans to the names list'}
       responses:
         '101': {description: Switching Protocols}
         '400': {$ref: '#/components/responses/Error'}
@@ -305,6 +331,21 @@ components:
           type: array
           items: {type: object, properties: {text: {type: string}, score: {type: number}}}
         speaker: {type: [string, 'null'], description: 'the diarization turn the segment overlaps most ("S1", "T2"), null when none; absent with trunk=false', examples: [S1]}
+        names: {type: array, items: {$ref: '#/components/schemas/LinkedName'}, description: (v2) the utterance's entity spans linked to the names list}
+        events: {type: array, items: {$ref: '#/components/schemas/Event'}, description: (v2) the utterance's frame events}
+        heads: {$ref: '#/components/schemas/HeadsV2'}
+        hindi: {type: [string, 'null'], description: (v2) the utterance translated to Hindi (Devanagari); null when Hindi is off}
+    HeadsV2:
+      type: object
+      description: |
+        (v2) Every utterance-level head of the tag layer, keyed by head name (intent2, act, emo, subject, intent_lg, slurp,
+        role, gender, ta_rate, pii_ask, safety, dim, tone, vm, ...; c/README.md lists them): `cls` / `soft` heads
+        `{label, p}` (`soft` also `dist`: every label's p), single binary heads `{p}`, regression heads `{label: value}`
+        in the label's units, multi-label heads `{label: p}` for p >= 0.5. Word, frame and per-second heads are given as
+        `tags` and `events` instead.
+      additionalProperties: {type: object}
+      examples:
+        - {intent2: {label: intent2.other.no_intent, p: 0.93}, emo: {label: happy, p: 0.43, dist: {neutral: 0.2, happy: 0.43, angry: 0.2, sad: 0.1, surprised: 0.07}}, claim: {p: 0.66}}
     Diarization:
       type: string
       enum: [auto, slots, fused, voice]
