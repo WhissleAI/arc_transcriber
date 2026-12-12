@@ -155,6 +155,9 @@ def lib():
     global _lib
     if _lib is not None:
         return _lib
+    env = os.environ.get("ARC_LIB")
+    if env and not Path(env).is_file():
+        raise OSError(f"ARC_LIB={env}: no such file (unset it to search the default places)")
     tried = []
     for p in _candidates():
         if p.is_file():
