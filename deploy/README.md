@@ -2,6 +2,8 @@
 
 `arc-serve` runs **Arc Mini** through libarc ([`c/`](../c/README.md)) behind a small HTTP + WebSocket server in C. No
 Python, no ONNX Runtime, no network access at run time. One binary, one image, the same contract on every platform.
+Built with ONNX Runtime it also serves **Arc Transcriber v2** (live words, v2 tags, linked names, utterance heads and a
+Hindi line): see [Arc Transcriber v2](#arc-transcriber-v2).
 
 | route | what |
 |---|---|
@@ -62,6 +64,59 @@ ws://host:8080/v1/realtime?domain=assistant&partials=400&events=1
 Finals carry `speaker`; `session.closed` carries the stream's speakers and diarization. Names and numbers are not
 linked in streams: use the file route for that.
 
+## Arc Transcriber v2
+
+A v2 model folder (`asr/`, `tags/`, `hindi/`; `arc_model_kind` tells it from Arc Mini) switches the server to libarc's
+`arc_at2_*` API. The routes and envelopes stay the same; v2 adds fields (marked "v2" in [`openapi.yaml`](openapi.yaml)).
+
+```bash
+make -C deploy ARC_ORT=/path/to/onnxruntime      # libarc's ONNX Runtime build (its include/ and lib/)
+deploy/build/arc-serve --host 127.0.0.1 --port 8090 --model /path/to/at2-v2-int8 \
+    --static deploy/demo --samples examples          # the live demo page at http://127.0.0.1:8090/
+node deploy/demo/stream_wav.mjs examples/example_synth.wav --url ws://127.0.0.1:8090/v1/realtime \
+    --names examples/example_names.json              # headless check: finals, tags, names, Hindi, RTF, latency
+```
+
+- **Realtime** (`WS /v1/realtime`): the cache-aware ASR runs as audio arrives (`lookahead=70,6`: 560 ms chunks, the
+  default; `70,1`: 160 ms, lower latency, about twice the compute). An utterance closes after `endpoint_ms` (640)
+  without a new word; then the tag layer, the names linker and the Hindi head run on it. `transcript.partial` carries
+  the words so far; `transcript.final` carries the words with times and inline tags, `tags`, `intent`, `act`,
+  `names`, `events`, `heads` (every utterance head: emotion, topic, role, ...) and `hindi`.
+- **Tags as it happens**: `transcript.partial_tags` runs the tag layer and linker on the open utterance's streamed
+  frames and words every chunk at `70,6` (every 400 ms at `70,1`; `partial_tags_ms`): per-word tags and spans with
+  `stable` (same label for 2 consecutive updates, or the word ended 1 s before the live edge), name links, and the
+  utterance heads (intent, act, emotion, topic), tentative until the final. About 11 ms per update on the Mac below.
+- **Hindi**: `hindi=final` (default) translates each final utterance (beam 4). `hindi=live` also re-translates the
+  open utterance every `hindi_every` s (1.0, greedy) and sends `transcript.live` with `hindi.text` and `hindi.stable`,
+  the prefix two consecutive re-translations agreed on (local agreement 2); the stable part only grows, and the final
+  translation replaces both. `hindi=off`.
+- **Names**: `session.update` `{"session": {"names": [...]}}` (strings or `{name, kind, aliases}`), or `?names=`.
+  Entity spans are linked to the list (`names[].entity`, `state`, `via`).
+- **Batch** (`POST /v1/audio/transcriptions`, `json` / `text` / `verbose_json`): the file goes through the same
+  stream, so long clips come back as several segments with the same v2 fields.
+- Threads: `ARC_THREADS` / `--threads`; on Apple silicon the default is the performance cores. `ARC_WORKERS`
+  defaults to 1 for v2 (one live session at a time; each engine holds about 1.4 GB).
+
+| variable / flag | default | |
+|---|---|---|
+| `ARC_LOOKAHEAD`, `--lookahead` | `70,6` | the lookahead the engines open with (a session asking for the other reloads the ASR, about 1 s) |
+| `ARC_HINDI`, `--hindi` | `int8` | `int8`, `fp32` (if the folder has the fp32 step graph) or `off` |
+| `ARC_STATIC_DIR`, `--static` | | files served at `/` (the demo page, [`demo/`](demo/)); without it `GET /` answers the service JSON |
+| `ARC_SAMPLES_DIR`, `--samples` | | WAV / names files served at `/samples/` (the demo's "stream a sample") |
+
+Measured on an Apple M-series Mac (arm64, 6 performance-core threads, int8 bundle, ONNX Runtime 1.32), streaming
+`examples/example_synth.wav` (30.8 s) through the WebSocket at real-time pace:
+
+| lookahead | Hindi | real-time factor | end-of-utterance latency (from the last word's RNNT time / from the end of speech) |
+|---|---|---|---|
+| `70,6` (560 ms) | final | 0.16 | 0.59 s / 0.78 s |
+| `70,6` | live, every 1 s | 0.22 | 0.57 s / 0.77 s |
+| `70,1` (160 ms) | final | 0.31 | 0.33 s / 0.56 s |
+| `70,1` | live, every 1 s | 0.38 | 0.35 s / 0.58 s |
+
+Tags are the model's own read-out: best on natural speech, weaker on short or out-of-domain text; the toxicity head
+over-fires (the demo hides its spans unless switched on).
+
 ## Configuration
 
 | variable | default | |
@@ -69,7 +124,7 @@ linked in streams: use the file route for that.
 | `PORT`, `HOST` | `8080`, `0.0.0.0` | SageMaker requires 8080 |
 | `ARC_MODEL_DIR` | first of `/opt/ml/model`, `/repository`, `/opt/arc/model` (or their `mini/`) | the Arc Mini folder |
 | `ARC_MODEL_ID` | `arc-mini` | the id responses report |
-| `ARC_WORKERS` | 2 | engines (concurrent requests or sessions); weights are shared |
+| `ARC_WORKERS` | 2 (v2: 1) | engines (concurrent requests or sessions); weights are shared |
 | `ARC_THREADS` | cores / workers | threads per engine |
 | `ARC_MAX_AUDIO_S` | 900 | longest clip (memory grows with length: about 1 GB for 8 minutes) |
 | `ARC_MAX_BODY_MB`, `ARC_QUEUE_TIMEOUT_S` | 100, 60 | |

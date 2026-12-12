@@ -411,3 +411,278 @@ void arc_at2_hyp_free(arc_at2_hyp* h) {
   arc_free(h->text);
   arc_free(h);
 }
+
+/* ------------------------------------------------------------------ live streaming (arc_at2_asr_stream_*) */
+struct arc_at2_asr_stream {
+  arc_at2_asr* a;
+  arc_nft2_cache* c;
+  /* pre-emphasised samples, absolute indices [xp_base, n_in) */
+  float* xp;
+  size_t xp_cap;
+  long long xp_base, n_in, n_audio;
+  float last;
+  /* mel frames, absolute [M_base, F) */
+  float* M;
+  int M_cap, M_base, F;
+  int idx;          /* next chunk's first new mel frame */
+  int started;      /* chunk 0 ran */
+  int finished;
+  /* encoder frames, absolute [H_base, T) */
+  float* H;
+  int H_cap, H_base, T;
+  /* greedy RNNT state and tokens, absolute [tok_base, n_tok) */
+  float *hc, *g, *Fe, *row;
+  int Fe_cap;
+  int *ids, *frames;
+  int tok_cap, tok_base, n_tok;
+  float *xb, *ob;
+  int big;
+};
+
+arc_at2_asr_stream* arc_at2_asr_stream_open(arc_at2_asr* a) {
+  const arc_nft2_dims* d = &a->d;
+  arc_at2_asr_stream* s = arc_calloc(sizeof *s);
+  if (!s) return NULL;
+  s->a = a;
+  s->c = arc_nft2_be_cache_new(a->be);
+  s->big = d->pre + (d->first > d->chunk ? d->first : d->chunk);
+  s->xb = arc_malloc(sizeof(float) * (size_t)s->big * d->n_mels);
+  s->ob = arc_malloc(sizeof(float) * (size_t)(s->big / 2 + 8) * d->d_model);
+  s->hc = arc_calloc(sizeof(float) * (size_t)2 * d->pred_layers * d->pred_hidden);
+  s->g = arc_malloc(sizeof(float) * (size_t)d->joint_hidden);
+  s->row = arc_malloc(sizeof(float) * (size_t)(d->vocab + 1));
+  if (!s->c || !s->xb || !s->ob || !s->hc || !s->g || !s->row || arc_nft2_be_pred(a->be, d->blank, s->hc, s->g)) {
+    arc_at2_asr_stream_close(s);
+    return NULL;
+  }
+  return s;
+}
+
+void arc_at2_asr_stream_close(arc_at2_asr_stream* s) {
+  if (!s) return;
+  arc_nft2_be_cache_free(s->c);
+  arc_free(s->xp), arc_free(s->M), arc_free(s->H), arc_free(s->hc), arc_free(s->g), arc_free(s->Fe), arc_free(s->row);
+  arc_free(s->ids), arc_free(s->frames), arc_free(s->xb), arc_free(s->ob);
+  arc_free(s);
+}
+
+static int grow(void** p, int* cap, int need, size_t elem) {
+  if (need <= *cap) return 0;
+  int nc = *cap ? *cap : 64;
+  while (nc < need) nc *= 2;
+  void* q = arc_malloc(elem * (size_t)nc);
+  if (!q) return -1;
+  if (*p) memcpy(q, *p, elem * (size_t)*cap);
+  arc_free(*p);
+  *p = q;
+  *cap = nc;
+  return 0;
+}
+
+/* mel frame t (absolute): pre-emphasised samples [t*160 - 256, t*160 + 256), zero outside [0, n_in) */
+static void mel_frame(arc_at2_asr_stream* s, int t, float* out) {
+  arc_at2_asr* a = s->a;
+  float fr[NFFT], p[NFFT / 2 + 1];
+  double spec[NFFT + 2], work[2 * NFFT + 4];
+  long long s0 = (long long)t * HOP - NFFT / 2;
+  for (int k = 0; k < NFFT; ++k) {
+    long long i = s0 + k;
+    float v = i >= 0 && i < s->n_in ? s->xp[i - s->xp_base] : 0.0f;
+    fr[k] = v * a->window[k];
+  }
+  arc_rfft(a->fft, fr, spec, work);
+  for (int k = 0; k <= NFFT / 2; ++k) {
+    float re = (float)spec[2 * k], im = (float)spec[2 * k + 1];
+    float mag = sqrtf(re * re + im * im);
+    p[k] = mag * mag;
+  }
+  for (int b = 0; b < a->d.n_mels; ++b) {
+    const float* w = a->fb + (size_t)b * (NFFT / 2 + 1);
+    double acc = 0;
+    for (int k = 0; k <= NFFT / 2; ++k) acc += (double)w[k] * p[k];
+    out[b] = logf((float)acc + a->guard);
+  }
+}
+
+/* greedy RNNT over encoder frames [t0, T) (frame-synchronous, so chunk by chunk = arc_at2_asr_run's greedy) */
+static int greedy_frames(arc_at2_asr_stream* s, int t0) {
+  arc_at2_asr* a = s->a;
+  const arc_nft2_dims* d = &a->d;
+  int J = d->joint_hidden, V1 = d->vocab + 1, n = s->T - t0;
+  if (n <= 0) return 0;
+  if (grow((void**)&s->Fe, &s->Fe_cap, n * J, sizeof(float))) return -1;
+  if (arc_nft2_be_joint_enc(a->be, s->H + (size_t)(t0 - s->H_base) * d->d_model, n, s->Fe)) return -1;
+  for (int t = 0; t < n; ++t)
+    for (int sym = 0; sym < d->max_sym; ++sym) {
+      if (arc_nft2_be_joint(a->be, s->Fe + (size_t)t * J, 1, s->g, s->row)) return -1;
+      int k = argmax(s->row, V1);
+      if (k == d->blank) break;
+      int cap = s->tok_cap;
+      if (grow((void**)&s->ids, &cap, s->n_tok - s->tok_base + 1, sizeof(int))) return -1;
+      cap = s->tok_cap;
+      if (grow((void**)&s->frames, &cap, s->n_tok - s->tok_base + 1, sizeof(int))) return -1;
+      s->tok_cap = cap;
+      s->ids[s->n_tok - s->tok_base] = k;
+      s->frames[s->n_tok - s->tok_base] = t0 + t;
+      s->n_tok++;
+      if (arc_nft2_be_pred(a->be, k, s->hc, s->g)) return -1;
+    }
+  return 0;
+}
+
+/* run every chunk whose mel frames are in (finished: also the short last one, as arc_at2_asr_run) */
+static int run_chunks(arc_at2_asr_stream* s) {
+  arc_at2_asr* a = s->a;
+  const arc_nft2_dims* d = &a->d;
+  int nm = d->n_mels, D = d->d_model;
+  for (;;) {
+    int first = !s->started;
+    int size = first ? d->first : d->chunk;
+    int avail = s->F - s->idx;
+    int nn = avail >= size ? size : avail;
+    if (nn <= 0 || (nn < size && !s->finished)) break;
+    if (nn < a->sampling[first ? 0 : 1]) break;
+    int pre_n = first ? a->first_pre : d->pre;
+    int have = s->idx < pre_n ? s->idx : pre_n;
+    memset(s->xb, 0, sizeof(float) * (size_t)(pre_n - have) * nm);
+    memcpy(s->xb + (size_t)(pre_n - have) * nm, s->M + (size_t)(s->idx - have - s->M_base) * nm, sizeof(float) * (size_t)have * nm);
+    memcpy(s->xb + (size_t)pre_n * nm, s->M + (size_t)(s->idx - s->M_base) * nm, sizeof(float) * (size_t)nn * nm);
+    int k = 0;
+    if (arc_nft2_be_chunk(a->be, s->c, first, s->xb, pre_n + nn, s->ob, NULL, s->big / 2 + 8, &k)) return -1;
+    int cap = s->H_cap;
+    if (grow((void**)&s->H, &cap, (s->T + k - s->H_base) * D, sizeof(float))) return -1;
+    s->H_cap = cap;
+    memcpy(s->H + (size_t)(s->T - s->H_base) * D, s->ob, sizeof(float) * (size_t)k * D);
+    int t0 = s->T;
+    s->T += k;
+    s->started = 1;
+    s->idx += size;
+    if (greedy_frames(s, t0)) return -1;
+    /* drop mel frames no chunk needs again (keep the pre-encode cache) */
+    int keep = s->idx - d->pre;
+    if (keep > s->M_base) {
+      int nk = s->F - keep;
+      if (nk > 0) memmove(s->M, s->M + (size_t)(keep - s->M_base) * nm, sizeof(float) * (size_t)nk * nm);
+      s->M_base = keep;
+    }
+    if (nn < size) break;
+  }
+  return 0;
+}
+
+static int compute_mels(arc_at2_asr_stream* s, int upto) {
+  int nm = s->a->d.n_mels;
+  for (; s->F < upto; s->F++) {
+    int cap = s->M_cap;
+    if (grow((void**)&s->M, &cap, (s->F + 1 - s->M_base) * nm, sizeof(float))) return -1;
+    s->M_cap = cap;
+    mel_frame(s, s->F, s->M + (size_t)(s->F - s->M_base) * nm);
+  }
+  /* drop samples no later frame reads */
+  long long need = (long long)s->F * HOP - NFFT / 2;
+  if (need > s->xp_base) {
+    long long nk = s->n_in - need;
+    if (nk > 0) memmove(s->xp, s->xp + (need - s->xp_base), sizeof(float) * (size_t)nk);
+    s->xp_base = need;
+  }
+  return 0;
+}
+
+static int feed(arc_at2_asr_stream* s, const float* pcm, size_t n) {
+  size_t used = (size_t)(s->n_in - s->xp_base);
+  if (used + n > s->xp_cap) {
+    size_t nc = s->xp_cap ? s->xp_cap : 16384;
+    while (nc < used + n) nc *= 2;
+    float* q = arc_malloc(sizeof(float) * nc);
+    if (!q) return -1;
+    if (used) memcpy(q, s->xp, sizeof(float) * used);
+    arc_free(s->xp);
+    s->xp = q;
+    s->xp_cap = nc;
+  }
+  float pa = s->a->preemph;
+  for (size_t i = 0; i < n; ++i) {
+    float y = pcm ? pcm[i] : 0.0f;
+    s->xp[used + i] = s->n_in + (long long)i == 0 ? y : y - pa * s->last;
+    s->last = y;
+  }
+  s->n_in += (long long)n;
+  return 0;
+}
+
+int arc_at2_asr_stream_push(arc_at2_asr_stream* s, const float* pcm, size_t n) {
+  if (!s || s->finished) return -1;
+  if (feed(s, pcm, n)) return -1;
+  s->n_audio += (long long)n;
+  /* frame t is complete once samples up to t*160 + 256 are in */
+  long long ready = s->n_in >= NFFT / 2 ? (s->n_in - NFFT / 2) / HOP + 1 : 0;
+  if (compute_mels(s, (int)ready)) return -1;
+  return run_chunks(s);
+}
+
+int arc_at2_asr_stream_finish(arc_at2_asr_stream* s) {
+  if (!s || s->finished) return -1;
+  size_t pad = (size_t)(s->a->tail_pad_s * 16000 + 0.5);
+  if (feed(s, NULL, pad)) return -1;
+  s->finished = 1;
+  /* the preprocessor's valid length: n // 160 frames, zero padding past the end */
+  if (compute_mels(s, (int)(s->n_in / HOP))) return -1;
+  return run_chunks(s);
+}
+
+int arc_at2_asr_stream_frames(const arc_at2_asr_stream* s) { return s->T; }
+const float* arc_at2_asr_stream_H(const arc_at2_asr_stream* s, int t) {
+  return t >= s->H_base && t < s->T ? s->H + (size_t)(t - s->H_base) * s->a->d.d_model : NULL;
+}
+int arc_at2_asr_stream_tokens(const arc_at2_asr_stream* s) { return s->n_tok; }
+int arc_at2_asr_stream_token(const arc_at2_asr_stream* s, int i, int* frame) {
+  if (i < s->tok_base || i >= s->n_tok) return -1;
+  if (frame) *frame = s->frames[i - s->tok_base];
+  return s->ids[i - s->tok_base];
+}
+double arc_at2_asr_stream_audio_s(const arc_at2_asr_stream* s) { return (double)s->n_audio / 16000.0; }
+
+void arc_at2_asr_stream_trim(arc_at2_asr_stream* s, int frame, int token) {
+  int D = s->a->d.d_model;
+  if (frame > s->T) frame = s->T;
+  if (frame > s->H_base) {
+    memmove(s->H, s->H + (size_t)(frame - s->H_base) * D, sizeof(float) * (size_t)(s->T - frame) * D);
+    s->H_base = frame;
+  }
+  if (token > s->n_tok) token = s->n_tok;
+  if (token > s->tok_base) {
+    int k = s->n_tok - token, o = token - s->tok_base;
+    memmove(s->ids, s->ids + o, sizeof(int) * (size_t)k);
+    memmove(s->frames, s->frames + o, sizeof(int) * (size_t)k);
+    s->tok_base = token;
+  }
+}
+
+int arc_at2_asr_stream_words(const arc_at2_asr_stream* s, int t0, int t1, arc_at2_word** out) {
+  if (t0 < s->tok_base) t0 = s->tok_base;
+  if (t1 > s->n_tok) t1 = s->n_tok;
+  int n = t1 > t0 ? t1 - t0 : 0;
+  arc_at2_hyp h;
+  memset(&h, 0, sizeof h);
+  h.n_tok = n;
+  h.ids = s->ids + (t0 - s->tok_base);
+  h.frames = s->frames + (t0 - s->tok_base);
+  h.duration = (float)arc_at2_asr_stream_audio_s(s);
+  if (words(s->a, &h)) {
+    for (int i = 0; i < h.n_words; ++i) arc_free(h.words[i].text);
+    arc_free(h.words);
+    arc_free(h.text);
+    *out = NULL;
+    return 0;
+  }
+  arc_free(h.text);
+  for (int i = 0; i < h.n_words; ++i) h.words[i].p0 += t0, h.words[i].p1 += t0;
+  *out = h.words;
+  return h.n_words;
+}
+
+void arc_at2_asr_words_free(arc_at2_word* w, int n) {
+  if (!w) return;
+  for (int i = 0; i < n; ++i) arc_free(w[i].text);
+  arc_free(w);
+}

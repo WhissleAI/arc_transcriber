@@ -40,7 +40,7 @@ OBJ := $(patsubst src/%.c,$(B)/%.o,$(SRC))
 UNIT := test_num test_ntext test_tidy test_date test_post test_echo test_speaker test_alias test_lm test_at2_hnum
 TESTS := $(UNIT) test_moon test_tok test_transcribe test_full store_hash test_whole_long test_score test_stream test_at2_asr test_at2_tags test_at2_link test_at2_api test_at2_hindi test_at2_hindi_api
 
-all: $(B)/libarc.a $(B)/arc-transcribe $(B)/arc-stream $(B)/arc-score $(B)/arc-parity $(B)/arc-trim $(B)/arc-nft2 $(B)/arc-at2 $(B)/nft2-app-example $(addprefix $(B)/,$(TESTS))
+all: $(B)/libarc.a $(B)/arc-transcribe $(B)/arc-stream $(B)/arc-score $(B)/arc-parity $(B)/arc-trim $(B)/arc-nft2 $(B)/arc-at2 $(B)/arc-at2-stream $(B)/nft2-app-example $(addprefix $(B)/,$(TESTS))
 
 $(B)/%.o: src/%.c $(HDR) | $(B)
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -59,6 +59,8 @@ $(B)/arc-parity: tools/arc_parity.c tools/json_out.h $(B)/libarc.a
 $(B)/arc-nft2: tools/arc_nft2.c tools/json_out.h $(B)/libarc.a
 	$(CC) $(CFLAGS) $< $(B)/libarc.a $(LDLIBS) -o $@
 $(B)/arc-at2: tools/arc_at2.c $(B)/libarc.a
+	$(CC) $(CFLAGS) $< $(B)/libarc.a $(LDLIBS) -o $@
+$(B)/arc-at2-stream: tools/arc_at2_stream.c $(B)/libarc.a
 	$(CC) $(CFLAGS) $< $(B)/libarc.a $(LDLIBS) -o $@
 $(B)/nft2-app-example: examples/nft2_app.c include/arc.h $(B)/libarc.a
 	$(CC) $(CFLAGS) $< $(B)/libarc.a $(LDLIBS) -o $@

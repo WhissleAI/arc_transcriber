@@ -1,6 +1,7 @@
 # arc-serve: Arc Mini (libarc) as an HTTP + WebSocket service. C11, libc, libm, pthreads; no Python, no ONNX Runtime.
 #   make -C deploy                                  -> deploy/build/arc-serve           (transcriber)
 #   make -C deploy ARCTAG=/path/to/arc-tagger-c     -> deploy/build/arc-serve-combined  (transcriber + Arc Tagger, native backend)
+#   make -C deploy ARC_ORT=/path/to/onnxruntime     -> also Arc Transcriber v2 (libarc's ONNX Runtime build; its include/ and lib/)
 #   make -C deploy run MODEL=/path/arc-v1.1/mini
 # Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0 with the Whissle terms; see LICENSE.
 CC ?= cc
@@ -11,7 +12,15 @@ VERSION ?= 0.1.0+$(shell git -C .. rev-parse --short HEAD 2>/dev/null || echo de
 CFLAGS += -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -pthread -I$(C)/include -Iserver
 CFLAGS += -DARC_DEPLOY_VERSION=\"$(VERSION)\"
 LDLIBS += -lm -pthread
+ARC_ORT ?=
+ifeq ($(ARC_ORT),)
 LIBARC := $(C)/build/libarc.a
+LIBARC_RULE := build/libarc.a
+else
+LIBARC := $(C)/build/nft2/libarc.a
+LIBARC_RULE := build/nft2/libarc.a ARC_ORT=$(ARC_ORT)
+LDLIBS += -L$(ARC_ORT)/lib -lonnxruntime -Wl,-rpath,$(abspath $(ARC_ORT))/lib
+endif
 SRV_SRC := server/http.c server/audio.c server/main.c
 ARCTAG ?=
 
@@ -36,8 +45,9 @@ SRV_OBJ := $(patsubst server/%.c,$(OBJDIR)/%.o,$(SRV_SRC)) $(OBJDIR)/cJSON.o
 
 all: $(TARGET)
 
-$(LIBARC):
-	$(MAKE) -C $(C) build/libarc.a
+$(LIBARC): FORCE
+	$(MAKE) -C $(C) $(LIBARC_RULE)
+FORCE:
 
 $(OBJDIR)/%.o: server/%.c server/http.h server/audio.h
 	@mkdir -p $(dir $@)
@@ -58,4 +68,4 @@ run: $(TARGET)
 
 clean:
 	rm -rf $(B)
-.PHONY: all run clean
+.PHONY: all run clean FORCE
