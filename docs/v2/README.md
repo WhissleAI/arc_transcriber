@@ -1,0 +1,181 @@
+# Arc Transcriber v2 for developers
+
+Arc Transcriber v2 is one model for live English transcripts. Each transcript comes with inline tags (entities,
+numbers, contacts, toxicity, claims), utterance heads (intent, dialogue act, emotion, topic, voice and style), sound
+events, names linked to your own list, and an optional Hindi line. It runs natively through **libarc** (C11) and
+ONNX Runtime. Docker is optional (see [docker.md](docker.md)).
+
+| page | |
+|---|---|
+| this page | install, then [pick your use case](#pick-your-use-case) |
+| [tags.md](tags.md) | the tag catalogue: every head, its labels, an example, what the confidences mean |
+| [api-c.md](api-c.md) | C API reference: `arc_at2_*`, the load config, errors, versions, thread safety |
+| [api-python.md](api-python.md) | Python binding reference (`import arc_at2`) |
+| [prebuilt.md](prebuilt.md) | prebuilt binaries (macOS arm64, Linux x86_64) and how they are made |
+| [docker.md](docker.md) | Optional: Docker |
+
+## Install (native)
+
+You need a model bundle, which is a folder with `asr/`, `tags/` and (optionally) `hindi/`, for example
+`at2-v2-int8`. Below it is called `MODEL`.
+
+**Option A: prebuilt.** Unpack `arc-transcriber-v2-<version>-<platform>.tar.gz` (see [prebuilt.md](prebuilt.md)).
+ONNX Runtime is inside, and nothing else is needed:
+
+```bash
+bin/arc-at2 MODEL clip.wav                    # transcript, tags, names
+PYTHONPATH=python python -c "import arc_at2; print(arc_at2.Model('MODEL').tag_text('call Jabari Smith').utterance.tags)"
+```
+
+**Option B: from source.** Use a C compiler, `make`, and the official ONNX Runtime release for your platform
+(`onnxruntime-osx-arm64-1.23.2` or `onnxruntime-linux-x64-1.23.2` from github.com/microsoft/onnxruntime). Leave out
+ONNX Runtime if you only tag typed text.
+
+```bash
+make -C c ARC_ORT=/path/to/onnxruntime                 # c/build/nft2/: libarc.a, arc-at2, arc-at2-stream, tests
+make -C c shared ARC_ORT=/path/to/onnxruntime          # c/build/nft2/libarc.dylib (.so on Linux), for bindings
+make -C c test ARC_ORT=/path/to/onnxruntime AT2=MODEL  # unit tests + load-config checks on the bundle
+pip install -e bindings/python                         # import arc_at2 (numpy only), finds c/build/nft2/libarc.*
+```
+
+Without `ARC_ORT`, everything builds into `c/build/` with no dependency beyond libc. That build tags text and
+another recogniser's words, but has no audio.
+
+## Pick your use case
+
+Every recipe loads only what it needs: `components` chooses the parts and `heads` chooses the tag heads. A head you
+leave out is not computed. The Python and C forms are the same call (`Model(...)` is `arc_at2_open` with an
+`arc_at2_config`).
+
+### 1. ASR only (words and times)
+
+The recogniser and nothing else. There is no tag layer, so it uses the least memory and CPU.
+
+```python
+m = arc_at2.Model(MODEL, components=["asr"])
+r = m.transcribe("clip.wav")                  # one utterance; use stream() for long audio
+for w in r.utterance.words: print(w.text, w.start, w.end)
+```
+
+```c
+arc_at2_config c; arc_at2_config_default(&c);
+c.components = ARC_AT2_ASR;
+arc_at2* m = arc_at2_open(MODEL, &c, err, sizeof err);
+arc_result* r = arc_at2_transcribe(m, pcm, n, NULL);       /* r->utts[0].words, .text; no tags, no heads */
+```
+
+### 2. ASR and tags
+
+You get words plus spans (`ent`, `num`, `pii`, `tox`, `claim_w`) and utterance heads. To keep it cheap, ask for the
+heads you use:
+
+```python
+m = arc_at2.Model(MODEL, components=["asr", "tags"], heads=["ent", "num", "intent2", "act", "emo"])
+u = m.transcribe("clip.wav").utterance
+print(u.text, [(t.tag, t.text) for t in u.tags], u.intent, u.act, u.heads["emo"].top(2))
+```
+
+```c
+const char* heads[] = {"ent", "num", "intent2", "act", "emo"};
+c.components = ARC_AT2_ASR | ARC_AT2_TAGS; c.heads = heads; c.n_heads = 5;
+```
+
+### 3. Add names (link to your list)
+
+Add the linker and give it a list. Each entity span of a name type gets a record: `linked` to an entry,
+`not_in_list`, or `abstain`.
+
+```python
+m = arc_at2.Model(MODEL, components=["asr", "tags", "linker"])
+m.set_names(["Marcus Delaney", ("Theo Brandt", "person"), {"name": "Harbor City Hawks", "kind": "team", "aliases": ["Hawks"]}])
+r = m.transcribe("examples/example_synth.wav")
+for n in r.names: print(n.heard, n.state, n.entity, round(n.p, 2))
+```
+
+```c
+arc_name_entry kb[] = {{.name = "Marcus Delaney", .kind = "person"}, {.name = "Theo Brandt", .kind = "person"}};
+c.components = ARC_AT2_ASR | ARC_AT2_TAGS | ARC_AT2_LINKER;
+arc_at2* m = arc_at2_open(MODEL, &c, err, sizeof err);
+arc_at2_set_names(m, kb, 2);                 /* encoded once; keep it while the list is unchanged */
+```
+
+The list is encoded once, so changing it costs one `set_names`. Lists of 10,000 entries work (encoding takes about
+0.6 s, once).
+
+### 4. Add Hindi
+
+Add `"hindi"` (or `hindi=True`) to get a Hindi line per final utterance. It reads the tag trunk, so it needs
+`tags`. Spoken numbers are kept exact by default (`hindi_numbers`). `hindi_beam=1` is greedy and faster.
+
+```python
+m = arc_at2.Model(MODEL, components=["asr", "tags", "hindi"], hindi_beam=1)
+print(m.transcribe("clip.wav").utterance.hindi)
+```
+
+```c
+c.components = ARC_AT2_ASR | ARC_AT2_TAGS | ARC_AT2_HINDI; c.hindi_beam = 1;
+/* ... */ const char* hi = arc_utt_hindi(r, 0);
+```
+
+### 5. Typed text, without ONNX Runtime
+
+The tag layer and the linker are libarc's own C. Typed text, or another recogniser's words, need no ONNX Runtime and
+no `asr/`. A libarc built without `ARC_ORT` is enough.
+
+```python
+m = arc_at2.Model(MODEL)                        # default: tags + linker
+r = m.tag_text("call Jabari Smith at five")
+r = m.tag_words([("call", 0.0, 0.3), ("Jabari", 0.3, 0.7), ("Smith", 0.7, 1.0)])   # another ASR's words + times
+```
+
+```c
+arc_result* t = arc_at2_tag_text(m, "call Jabari Smith at five", NULL);
+```
+
+The C parts can also be loaded from memory, for apps that embed the weights. Pass `blobs`
+(`{"tags/tags.json": bytes, "tags/tags.safetensors": ..., "tags/tokenizer.model": ..., "tags/linker.safetensors": ...}`)
+and no folder. In C, the buffers are used in place and must outlive the handle. Typed text is out of distribution
+for a model trained on transcripts, so check [what the confidences mean](tags.md#what-a-confidence-means) before you
+threshold.
+
+### 6. Streaming (live)
+
+This is one continuous audio input in chunks of any size. You get `partial` records (words so far), `tags` records
+(provisional tags with per-word stability), optional `live` records, and a `final` record per utterance (the full
+result). Utterances close after `endpoint_ms` (640 ms) without a new word.
+
+```python
+m = arc_at2.Model(MODEL, components=["asr", "tags", "linker"])
+m.set_names(["Marcus Delaney", "Theo Brandt"])
+x = arc_at2.read_wav("examples/example_synth.wav")
+with m.stream(lookahead="70,1") as s:          # 160 ms chunks (70,6: 560 ms, cheaper)
+    for ev in s.feed(x[i:i + 1600] for i in range(0, len(x), 1600)):   # feed = push each chunk, then finish
+        if ev.kind == "final":
+            print(ev.text, [(n.heard, n.state) for n in ev.result.names])
+```
+
+```c
+arc_at2_stream_config sc = {.lookahead = "70,1", .on_output = on_out, .user = app};
+arc_at2_stream* s = arc_at2_stream_open(m, &sc);
+arc_at2_stream_push(s, pcm, n);      /* as audio arrives; on_out runs inside, on this thread */
+arc_at2_stream_finish(s);            /* end of audio: the last FINAL */
+arc_at2_stream_close(s);
+```
+
+Each `arc_at2` has one stream. For several live sessions, open one model per session or per thread: mmapped weights
+are shared by the OS. See [thread safety](api-c.md#thread-safety).
+
+### Command line
+
+```bash
+c/build/nft2/arc-at2 MODEL clip.wav [--hindi] [--lookahead 70,6]                   # one-shot
+c/build/nft2/arc-at2-stream MODEL clip.wav --names examples/example_names.json     # streamed from a file
+deploy/build/arc-serve --model MODEL --port 8080                                    # HTTP + WebSocket (deploy/README.md)
+```
+
+## Versions
+
+A bundle's `MANIFEST.json` may carry `model_version` and `min_libarc`. libarc checks `min_libarc` when it loads the
+bundle. If the library is older, the load fails with a message such as "model ... needs libarc >= X, but this libarc
+is Y" (`ARC_E_VERSION`, or `arc_at2.VersionError` in Python). Bundles without these fields load as before.
+`Model.info` / `arc_at2_model_info` report what was loaded.

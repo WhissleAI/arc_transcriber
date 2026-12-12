@@ -29,6 +29,7 @@ struct arc_at2_tags {
   const float** hb;
   char*** labels;
   float* zbuf;
+  unsigned char* on;   /* per head: computed (arc_at2_tags_enable), NULL = all */
 };
 
 static const char* KN[] = {"word", "wbin", "cls", "soft", "soft_mb", "mbin", "bin", "reg", "frame", "sec", "fbin"};
@@ -170,6 +171,7 @@ void arc_at2_tags_free(arc_at2_tags* t) {
   arc_free(t->hw);
   arc_free(t->hb);
   arc_free(t->zbuf);
+  arc_free(t->on);
   arc_free(t->wc);
   arc_free(t->tr);
   arc_weights_close(t->w);
@@ -179,6 +181,15 @@ void arc_at2_tags_free(arc_at2_tags* t) {
 }
 
 int arc_at2_tags_n_heads(const arc_at2_tags* t) { return t ? t->nh : 0; }
+void arc_at2_tags_enable(arc_at2_tags* t, const unsigned char* on) {
+  if (!t) return;
+  arc_free(t->on);
+  t->on = NULL;
+  if (!on) return;
+  t->on = arc_malloc((size_t)t->nh + 1);
+  if (t->on) memcpy(t->on, on, (size_t)t->nh);
+}
+int arc_at2_tags_enabled(const arc_at2_tags* t, int h) { return t && h >= 0 && h < t->nh && (!t->on || t->on[h]); }
 const arc_at2_head* arc_at2_tags_head(const arc_at2_tags* t, int i) { return t && i >= 0 && i < t->nh ? &t->heads[i] : NULL; }
 int arc_at2_tags_head_index(const arc_at2_tags* t, const char* name) {
   for (int i = 0; t && i < t->nh; ++i)
@@ -342,6 +353,7 @@ int arc_at2_tags_run(arc_at2_tags* t, arc_pool* pool, const float* H, int T, int
   out->n_heads = t->nh;
   out->rows = arc_calloc(sizeof(int) * (size_t)(t->nh + 1));
   for (int h = 0; h < t->nh; ++h) {
+    if (t->on && !t->on[h]) continue;   /* a skipped head: no projection, no output */
     const arc_at2_head* hd = &t->heads[h];
     const float* src;
     int rows;

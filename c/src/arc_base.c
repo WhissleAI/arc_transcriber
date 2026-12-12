@@ -92,6 +92,52 @@ double arc_strtod(const char* s, char** end) {
 
 const char* arc_geterr(void) { return g_err; }
 
+static _Thread_local int g_err_code;
+void arc_seterr_code(int code, const char* fmt, ...) {
+  char tmp[sizeof g_err];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(tmp, sizeof tmp, fmt, ap);
+  va_end(ap);
+  memcpy(g_err, tmp, sizeof g_err);
+  g_err_code = code;
+}
+void arc_seterr_code_only(int code) { g_err_code = code; }
+int arc_geterr_code(void) { return g_err_code; }
+void arc_api_clearerr_(void);   /* arc_api.c: its own message buffer */
+void arc_clearerr(void) {
+  g_err[0] = 0;
+  g_err_code = 0;
+  arc_api_clearerr_();
+}
+
+/* ------------------------------------------------------------------ in-memory files */
+static _Thread_local const arc_vfs_entry* g_vfs;
+static _Thread_local int g_vfs_n, g_vfs_read_all;
+static _Thread_local char g_vfs_root[1024];
+void arc_vfs_set(const char* root, const arc_vfs_entry* e, int n, int read_all) {
+  snprintf(g_vfs_root, sizeof g_vfs_root, "%s", root ? root : "");
+  g_vfs = e;
+  g_vfs_n = e ? n : 0;
+  g_vfs_read_all = read_all;
+}
+void arc_vfs_clear(void) { arc_vfs_set(NULL, NULL, 0, 0); }
+int arc_vfs_read_all(void) { return g_vfs_read_all; }
+const arc_vfs_entry* arc_vfs_find(const char* path) {
+  if (!g_vfs_n || !path) return NULL;
+  size_t rl = strlen(g_vfs_root);
+  const char* rel = path;
+  if (rl) {
+    if (strncmp(path, g_vfs_root, rl) || path[rl] != '/') return NULL;
+    rel = path + rl + 1;
+  } else
+    while (rel[0] == '/') rel++;   /* no folder: "/tags/x" (an empty root joined with "/") */
+  while (rel[0] == '.' && rel[1] == '/') rel += 2;
+  for (int i = 0; i < g_vfs_n; ++i)
+    if (g_vfs[i].name && !strcmp(g_vfs[i].name, rel)) return &g_vfs[i];
+  return NULL;
+}
+
 /* ------------------------------------------------------------------ memory */
 void* arc_malloc(size_t n) {
   void* p = NULL;
@@ -127,6 +173,16 @@ char* arc_strdup(const char* s) {
 }
 
 int arc_read_file(const char* path, char** data, size_t* len) {
+  const arc_vfs_entry* ve = arc_vfs_find(path);
+  if (ve) {
+    char* d = (char*)arc_malloc(ve->size + 1);
+    if (!d) return -1;
+    if (ve->size) memcpy(d, ve->data, ve->size);
+    d[ve->size] = 0;
+    *data = d;
+    if (len) *len = ve->size;
+    return 0;
+  }
   FILE* f = fopen(path, "rb");
   if (!f) {
     arc_seterr("cannot open %s", path);

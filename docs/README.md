@@ -2,6 +2,7 @@
 
 | doc | read it when |
 |---|---|
+| [v2/](v2/README.md) | you build on Arc Transcriber v2 natively (C or Python): recipes, tag catalogue, API, prebuilt binaries |
 | [USAGE.md](USAGE.md) | you use the CLI or the Python API (Arc Mini, Arc Transcriber): options, streaming, output schema |
 | [SPACE.md](SPACE.md) | you build a voice app on Arc Transcriber Space (`nft2`) |
 | [NAMES_LISTS.md](NAMES_LISTS.md) | you send a names list to link mentions to |

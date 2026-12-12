@@ -25,6 +25,32 @@ void arc_seterr(const char* fmt, ...)
 #endif
     ;
 const char* arc_geterr(void);
+/* error category of the last failure (ARC_E_* in arc.h; 0 = none / not categorised). arc_seterr leaves it alone;
+ * arc_seterr_code sets both; arc_clearerr clears both (and the public API's own message buffer). */
+void arc_seterr_code(int code, const char* fmt, ...)
+#if defined(__GNUC__)
+    __attribute__((format(printf, 2, 3)))
+#endif
+    ;
+int arc_geterr_code(void);
+void arc_seterr_code_only(int code);
+void arc_clearerr(void);
+
+/* ------------------------------------------------------------------ in-memory files (load from buffers)
+ * A thread-local table of named buffers consulted by arc_read_file and arc_file_open while installed: a path equal to
+ * root + "/" + an entry's name is served from the entry's bytes (zero copy for arc_file_open: the buffer must outlive
+ * whatever is loaded from it). read_all = 1 makes arc_file_open read real files into memory instead of mmapping them.
+ * Install around a load on the loading thread only (arc_at2_open does). */
+typedef struct {
+  const char* name;   /* relative to the model folder: "tags/tags.json" */
+  const void* data;
+  size_t size;
+} arc_vfs_entry;
+void arc_vfs_set(const char* root, const arc_vfs_entry* e, int n, int read_all);
+void arc_vfs_clear(void);
+/* the entry serving path, or NULL */
+const arc_vfs_entry* arc_vfs_find(const char* path);
+int arc_vfs_read_all(void);
 /* strtod for C-syntax decimal numbers that ignores LC_NUMERIC (an embedding app may set a comma-decimal locale).
  * Hexadecimal floats are not accepted. */
 double arc_strtod(const char* s, char** end);

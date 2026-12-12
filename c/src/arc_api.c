@@ -67,6 +67,12 @@ static int load_cfg(arc_engine* e, const char* dir) {
 
 static __thread char g_err[512];
 const char* arc_last_error(void) { return g_err[0] ? g_err : arc_geterr(); }
+void arc_api_clearerr_(void) { g_err[0] = 0; }
+int arc_last_error_code(void) {
+  int c = arc_geterr_code();
+  if (c) return c;
+  return arc_last_error()[0] ? ARC_E_OTHER : ARC_OK;
+}
 
 arc_engine* arc_create(const char* dir, int threads, char* err, size_t err_len) {
   return arc_create_ex(dir, threads, 0, err, err_len);
