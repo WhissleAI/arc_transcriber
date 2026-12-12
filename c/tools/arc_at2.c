@@ -1,5 +1,5 @@
 /* Arc Transcriber v2 end to end through the public API (arc_at2_transcribe: streaming ASR, then tags, heads, names):
- *   build/nft2/arc-at2 V2_DIR file.wav [more.wav ...] [--threads 4] [--manifest set.jsonl] [--hindi [--int8] [--beam 4]] [--lookahead 70,6]
+ *   build/nft2/arc-at2 V2_DIR file.wav [more.wav ...] [--threads 4] [--manifest set.jsonl] [--hindi [--int8] [--beam 4]] [--lookahead 70,6] [--uncalibrated]
  * --hindi: also the Hindi translation of each utterance (V2_DIR/hindi; arc_at2_set_hindi).
  * V2_DIR holds asr/ and tags/. --manifest: JSON lines with uid, wav (relative to the manifest), ref (reference text,
  * optional); prints each utterance's text, inline tags, intent and act, then the RTFx (audio seconds / wall seconds of
@@ -66,6 +66,7 @@ int main(int argc, char** argv) {
     return 2;
   }
   int threads = 4, hindi = 0, hint8 = 0, beam = 4;
+  int uncal = 0;
   const char* look = NULL;
   const char* manifest = NULL;
   const char* files[4096];
@@ -78,6 +79,7 @@ int main(int argc, char** argv) {
     else if (!strcmp(argv[i], "--hindi")) hindi = 1;
     else if (!strcmp(argv[i], "--lookahead") && i + 1 < argc) look = argv[++i];
     else if (!strcmp(argv[i], "--int8")) hint8 = 1;
+    else if (!strcmp(argv[i], "--uncalibrated")) uncal = 1;
     else if (!strcmp(argv[i], "--beam") && i + 1 < argc) beam = atoi(argv[++i]);
     else if (nf < 4096) {
       refs[nf] = NULL;
@@ -120,6 +122,7 @@ int main(int argc, char** argv) {
     fprintf(stderr, "create: %s\n", err);
     return 1;
   }
+  if (uncal) arc_at2_set_calibration(m, 0);   /* --uncalibrated: the raw model even with a calibration.json */
   if (look) arc_at2_set_lookahead(m, look);
   if (hindi) {
     arc_at2_hindi_config hc;

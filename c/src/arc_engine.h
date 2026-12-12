@@ -77,6 +77,11 @@ typedef struct {
   const arc_head* h;   /* in the result's arena */
   const float* trunk;  /* [1 + T + W, D] the tag trunk's rows after its final norm (arc_at2_keep_trunk), or NULL */
   int T, W, D;
+  const float* const* raw;    /* per head (parallel to h): the uncalibrated probabilities, or NULL (h[k].p is raw) */
+  const float* const* thr;    /* per head: n decision thresholds on h[k].p's scale (> 1: never), or NULL */
+  const unsigned char* shown; /* per head: 0 = abstain / hidden (cls, soft), else 1; NULL: all shown */
+  const float* word_p;        /* per word: the calibrated p of its tag, -1: no tag; NULL: none */
+  int n_word_p;
 } arc_utt_heads_b;
 
 typedef struct {

@@ -735,6 +735,23 @@ const char* arc_utt_hindi(const arc_result* r, int i);
  * arc_at2_keep_trunk: keep the tag trunk's output rows in each result (arc_utt_trunk). */
 int arc_at2_set_hindi(arc_at2* m, int on, const arc_at2_hindi_config* c, char* err, size_t err_len);
 void arc_at2_keep_trunk(arc_at2* m, int on);
+/* Calibration (c/docs/at2_calibration.md): when the v2 folder holds calibration.json (or tags/calibration.json), every
+ * result uses it: probabilities are temperature-scaled (arc_head.p, span and name p, arc_utt_word_tag_p), word tags need
+ * their calibrated p at or above the head's threshold, heads the file switches off never fire (toxicity in the v2
+ * release); with arc_at2_config.abstain = 1, arc_utt.intent / act are also left empty when the label's calibrated p is
+ * below its threshold (off by default: on the test set abstaining cost act / intent2 macro-F1).
+ * arc_at2_set_calibration(m, 0) gives the raw model (exactly the output without the file); returns 1 when calibration is
+ * in use after the call, 0 when not (no file, or off), -1 on error. arc_at2_calibration: the same, without changing it. */
+int arc_at2_set_calibration(arc_at2* m, int on);
+int arc_at2_calibration(const arc_at2* m);
+/* Per head k of utterance i (the order of arc_utt_heads): the uncalibrated probabilities [rows, n] (= arc_head.p when
+ * not calibrated), the n decision thresholds on arc_head.p's scale (> 1: never fires; NULL: no rule, i.e. argmax / 0.5),
+ * and whether the head's label is shown (0: abstain, or hidden by the live display policy). Valid while r lives. */
+const float* arc_utt_head_raw(const arc_result* r, int i, int k);
+const float* arc_utt_head_thresholds(const arc_result* r, int i, int k);
+int arc_utt_head_shown(const arc_result* r, int i, int k);
+/* The calibrated probability of word w's tag (arc_word.tag) in utterance i, -1 when the word has no tag. */
+float arc_utt_word_tag_p(const arc_result* r, int i, int w);
 /* The ASR lookahead: "70,1" (160 ms chunks) or "70,6" (560 ms); NULL = asr/config.json's default_lookahead. Takes
  * effect at the next arc_at2_transcribe (the ASR is reopened). 0 / -1. */
 int arc_at2_set_lookahead(arc_at2* m, const char* lookahead);
@@ -760,6 +777,12 @@ int arc_utt_trunk(const arc_result* r, int i, const float** rows, int* T, int* W
  * utterance's arc_result: words with times, tags, heads, names, and arc_utt_hindi), TAGS (tags_every_ms: the tag layer and
  * linker on the open utterance's words and streamed frames so far, with per-word stability; the heads stay tentative
  * until the FINAL, which is computed as before). Times are stream seconds.
+ * TAGS and LIVE records go through a display policy unless raw_partial_tags: a word's tag shows only at or above its
+ * calibrated threshold; a shown label changes only when another beats its probability by hold_margin for hold_updates
+ * consecutive updates (and a shown tag goes back to none only below threshold - hold_margin); a word ending commit_s or
+ * more behind the live edge locks until the FINAL; the utterance labels (intent2, act, emo, subject) stay hidden
+ * (arc_utt_head_shown 0, arc_utt.intent / act empty) until utt_min_words words or a utt_pause_s pause, then change
+ * with the same hysteresis. The FINAL is never held back: it is the utterance's own read-out.
  * --------------------------------------------------------------------------------------------------------------- */
 typedef struct arc_at2_stream arc_at2_stream;
 enum { ARC_AT2_HINDI_OFF = 0, ARC_AT2_HINDI_FINAL = 1, ARC_AT2_HINDI_LIVE = 2 };
@@ -776,8 +799,10 @@ typedef struct {
   const char* hindi_stable;    /* LIVE: the committed prefix (local agreement of two consecutive updates); FINAL: = hindi */
   float audio_s;               /* audio pushed so far (s) */
   float ms;                    /* FINAL / LIVE / TAGS: wall ms of the tag layer + linker (+ Hindi) for this record */
-  const unsigned char* stable; /* TAGS: per word, 1 once its tag (arc_word.tag, none included) kept the same label for 2
-                                * consecutive updates or the word ended >= 1 s before the live edge; else NULL */
+  const unsigned char* stable; /* TAGS: per word, 1 once its displayed tag (arc_word.tag, none included) is locked
+                                * (commit_s behind the live edge) or settled (shown 2+ updates, no challenger); with
+                                * raw_partial_tags: the same label for 2 consecutive updates or >= 1 s behind the live
+                                * edge; else NULL */
 } arc_at2_stream_out;
 typedef struct {
   const char* lookahead;       /* "70,6" (default) or "70,1"; a change reopens the ASR (seconds) */
@@ -793,6 +818,17 @@ typedef struct {
   int no_names, no_events;     /* skip the names linker / frame events */
   void (*on_output)(const arc_at2_stream_out* out, void* user);
   void* user;
+  /* the TAGS / LIVE display policy (above); 0 = the model folder's calibration.json "stream" values, else built-in
+   * defaults; a negative value = 0 (commit_s < 0: never lock; hold_updates < 0: 1) */
+  int raw_partial_tags;        /* 1: TAGS / LIVE records as the model reads them, no display policy */
+  float hold_margin;           /* m */
+  int hold_updates;            /* k */
+  float commit_s;              /* L */
+  int utt_min_words;           /* N */
+  float utt_pause_s;
+  int first_show;              /* 1: a word's first above-threshold tag shows at once (the hold applies to later
+                                * changes); 2: at once only when its p clears the threshold by hold_margin; -1: no;
+                                * 0: default */
 } arc_at2_stream_config;
 arc_at2_stream* arc_at2_stream_open(arc_at2* m, const arc_at2_stream_config* c);   /* NULL on failure (arc_last_error) */
 int arc_at2_stream_push(arc_at2_stream* s, const float* pcm, size_t n);             /* 0 / -1 */
@@ -864,6 +900,11 @@ typedef struct {
   int load;                    /* ARC_AT2_LOAD_* */
   const arc_at2_blob* blobs;   /* files from memory (above); NULL / 0 = none */
   int n_blobs;
+  int calibration;             /* calibration.json (or tags/calibration.json, or a blob): 0 = use it when present
+                                * (default), 1 = require it (ARC_E_MODEL when absent), -1 = the raw model */
+  int abstain;                 /* 1: arc_utt.intent / act and arc_utt_head_shown abstain when a cls / soft label's
+                                * calibrated p is below its threshold; 0 (default): finals always carry the best label
+                                * (the live display policy still uses the thresholds for its chips) */
 } arc_at2_config;
 void arc_at2_config_default(arc_at2_config* c);
 /* NULL c = defaults. NULL + message (err, arc_last_error) + arc_last_error_code on failure. */

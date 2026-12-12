@@ -9,6 +9,7 @@
 
 #include "arc_at2_hnum.h"
 #include "arc_at2_link.h"
+#include "arc_at2_live.h"
 #include "arc_at2_tags.h"
 #include "arc_engine.h"
 #if defined(__has_include)
@@ -40,6 +41,7 @@ struct arc_at2 {
   char* model_name;       /* MANIFEST.json name / model_version / min_libarc ("" when absent) */
   char* model_version;
   char* min_libarc;
+  arc_at2_live_params live;   /* live display defaults: built in, then calibration.json "stream" */
 };
 
 /* ------------------------------------------------------------------ errors (arc_last_error / arc_last_error_code) */
@@ -135,6 +137,13 @@ int arc_at2_set_hindi(arc_at2* m, int on, const arc_at2_hindi_config* c, char* e
 void arc_at2_keep_trunk(arc_at2* m, int on) {
   if (m) m->keep_trunk = on;
 }
+
+int arc_at2_set_calibration(arc_at2* m, int on) {
+  if (!m) return -1;
+  arc_at2_tags_set_calibrated(m->tags, on);
+  return arc_at2_tags_calibrated(m->tags);
+}
+int arc_at2_calibration(const arc_at2* m) { return m ? arc_at2_tags_calibrated(m->tags) : 0; }
 
 int arc_model_kind(const char* dir) {
   char p[1200];
@@ -342,6 +351,26 @@ static arc_at2* open_impl(const char* dir, const arc_at2_config* c) {
     if (c->hindi_num_placeholders >= 0) hc.num_placeholders = c->hindi_num_placeholders;
     if (arc_at2_set_hindi(m, 1, &hc, NULL, 0)) goto fail;
   }
+  /* calibration.json: the model folder (or a blob), else tags/; used unless c->calibration < 0 */
+  if (m->tags && c->calibration >= 0) {
+    int rc = 1;
+    snprintf(p, sizeof p, "%s/calibration.json", dir ? dir : "");
+    if ((rc = arc_at2_tags_load_calibration(m->tags, p)) == 1) {
+      snprintf(p, sizeof p, "%s/tags/calibration.json", dir ? dir : "");
+      rc = arc_at2_tags_load_calibration(m->tags, p);
+    }
+    if (rc < 0) {
+      tag_err(ARC_E_MODEL);
+      goto fail;
+    }
+    if (rc == 1 && c->calibration > 0) {
+      arc_seterr_code(ARC_E_MODEL, "arc_at2_config.calibration = 1: no calibration.json in the model folder");
+      goto fail;
+    }
+    arc_at2_tags_set_abstain(m->tags, c->abstain > 0);
+  }
+  arc_at2_live_defaults(&m->live);
+  if (m->tags) arc_at2_live_from_json(arc_at2_tags_calibration_json(m->tags), &m->live);
   return m;
 fail:
   {
@@ -561,6 +590,114 @@ static char* hindi_final(arc_at2* m, const float* H, int T, const char** words, 
   return s;
 }
 
+/* the live display policy over one read-out of an open utterance (arc_at2_stream TAGS / LIVE records) */
+typedef struct {
+  arc_at2_live* L;
+  float edge;               /* live edge (audio s) */
+  unsigned char* stable;    /* out: per word (malloc'd), n */
+  int n;
+} live_ctx;
+
+/* utterance-label slots of the display: the chips a live view shows */
+static const char* LIVE_UTT[] = {"intent2", "act", "emo", "subject"};
+
+/* Rewrites d's word-head spans and the chip heads' labels / shown flags to what the display policy shows */
+static void live_apply(live_ctx* lc, const arc_at2_tags* tg, arc_at2_decoded* d, const wtime* ws, int nw) {
+  int nh = arc_at2_tags_n_heads(tg), nsh = (int)(sizeof SPAN_HEADS / sizeof *SPAN_HEADS);
+  int W = nw;
+  arc_at2_live_cand* cand = arc_calloc(sizeof *cand * (size_t)(W + 1));
+  const float** prow = arc_calloc(sizeof(float*) * (size_t)(W + 1) * (size_t)(nh ? nh : 1));
+  const float** thr = arc_calloc(sizeof(float*) * (size_t)(nh + 1));
+  float* wb = arc_calloc(sizeof(float) * (size_t)(2 * (W + 1) * nsh + 2 * nsh));   /* WBIN rows as [1 - p, p] */
+  float* wt = wb + (size_t)2 * (W + 1) * nsh;
+  const char** text = arc_malloc(sizeof(char*) * (size_t)(W + 1));
+  float* end = arc_malloc(sizeof(float) * (size_t)(W + 1));
+  int* oh = arc_malloc(sizeof(int) * (size_t)(W + 1));
+  int* oc = arc_malloc(sizeof(int) * (size_t)(W + 1));
+  arc_free(lc->stable);
+  lc->stable = arc_calloc((size_t)W + 1);
+  lc->n = W;
+  for (int w = 0; w < W; ++w) text[w] = ws[w].text, end[w] = ws[w].end, cand[w] = (arc_at2_live_cand){-1, 0, 0.0f};
+  for (int k = 0; k < nsh; ++k) {
+    int h = arc_at2_tags_head_index(tg, SPAN_HEADS[k]);
+    if (h < 0 || !d->p[h]) continue;
+    const arc_at2_head* hd = arc_at2_tags_head(tg, h);
+    int R = d->rows[h] < W ? d->rows[h] : W;
+    if (hd->kind == ARC_AT2_WORD) {
+      thr[h] = d->thr ? d->thr[h] : NULL;
+      for (int w = 0; w < R; ++w) prow[(size_t)w * nh + h] = d->p[h] + (size_t)w * hd->n;
+    } else if (hd->kind == ARC_AT2_WBIN) {
+      float* t2 = wt + 2 * k;
+      t2[0] = 2.0f;
+      t2[1] = d->thr && d->thr[h] ? d->thr[h][0] : 0.5f;
+      thr[h] = t2;
+      for (int w = 0; w < R; ++w) {
+        float* r = wb + ((size_t)k * (W + 1) + w) * 2;
+        r[1] = d->p[h][w];
+        r[0] = 1.0f - r[1];
+        prow[(size_t)w * nh + h] = r;
+      }
+    }
+  }
+  /* each word's candidate: the first span over it in SPAN_HEADS order (the decode's own rule and thresholds) */
+  for (int k = 0; k < nsh; ++k) {
+    int h = arc_at2_tags_head_index(tg, SPAN_HEADS[k]);
+    if (h < 0) continue;
+    for (int i = 0; i < d->n_spans; ++i) {
+      const arc_at2_span* sp = &d->spans[i];
+      if (sp->head != h) continue;
+      for (int w = sp->w0; w < sp->w1 && w < W; ++w)
+        if (cand[w].head < 0 && prow[(size_t)w * nh + h]) cand[w] = (arc_at2_live_cand){h, sp->label, prow[(size_t)w * nh + h][sp->label]};
+    }
+  }
+  arc_at2_live_words(lc->L, W, text, end, cand, prow, nh, thr, lc->edge, oh, oc, lc->stable);
+  /* new span list: the non-word spans as they were, then runs of one displayed (head, class) */
+  int ns = 0;
+  arc_at2_span* sp = arc_malloc(sizeof(arc_at2_span) * (size_t)(d->n_spans + W + 1));
+  for (int i = 0; i < d->n_spans; ++i) {
+    const arc_at2_head* hd = arc_at2_tags_head(tg, d->spans[i].head);
+    if (hd->kind != ARC_AT2_WORD && hd->kind != ARC_AT2_WBIN) sp[ns++] = d->spans[i];
+  }
+  for (int w = 0; w < W;) {
+    if (oh[w] < 0) {
+      w++;
+      continue;
+    }
+    int j = w;
+    double ps = 0;
+    while (j < W && oh[j] == oh[w] && oc[j] == oc[w]) {
+      const float* r = prow[(size_t)j * nh + oh[w]];
+      ps += r ? r[oc[w]] : 0;
+      j++;
+    }
+    sp[ns++] = (arc_at2_span){oh[w], oc[w], w, j, (float)(ps / (j - w))};
+    w = j;
+  }
+  arc_free(d->spans);
+  d->spans = sp;
+  d->n_spans = ns;
+  /* utterance labels */
+  float last = nw ? ws[nw - 1].end : 0.0f;
+  for (int k = 0; k < (int)(sizeof LIVE_UTT / sizeof *LIVE_UTT); ++k) {
+    int h = arc_at2_tags_head_index(tg, LIVE_UTT[k]);
+    if (h < 0 || !d->p[h]) continue;
+    const arc_at2_head* hd = arc_at2_tags_head(tg, h);
+    if (hd->kind != ARC_AT2_CLS && hd->kind != ARC_AT2_SOFT) continue;
+    float t = d->thr && d->thr[h] ? d->thr[h][0] : 0.0f;
+    int c = arc_at2_live_utt(lc->L, k, d->p[h], hd->n, t, nw, last, lc->edge);
+    if (c < 0) d->shown[h] = 0;
+    else d->shown[h] = 1, d->label[h] = c;
+  }
+  arc_free(cand);
+  arc_free(prow);
+  arc_free(thr);
+  arc_free(wb);
+  arc_free(text);
+  arc_free(end);
+  arc_free(oh);
+  arc_free(oc);
+}
+
 /* hindi_beam: -1 no Hindi, 0 the engine's config (when arc_at2_set_hindi is on), > 0 that beam width */
 /* ASR only (no tag layer loaded): the words and their times */
 static arc_result* words_only(const wtime* ws, int nw, const char* text, float t0, float t1, double tw0) {
@@ -583,7 +720,7 @@ static arc_result* words_only(const wtime* ws, int nw, const char* text, float t
 static int head_out(const arc_at2* m, int h) { return h >= 0 && (!m->out_on || m->out_on[h]); }
 
 static arc_result* run_ex(arc_at2* m, const float* H, int T, const wtime* ws, int nw, const char* text, float t0, float t1,
-                          const arc_options* o, int hindi_beam) {
+                          const arc_options* o, int hindi_beam, live_ctx* lc) {
   double tw0 = arc_time_ms();
   if (!m->tags) return words_only(ws, nw, text, t0, t1, tw0);
   int want_names = o ? o->names || !o->trunk : 1;   /* NULL options: names when a list is set */
@@ -601,6 +738,7 @@ static arc_result* run_ex(arc_at2* m, const float* H, int T, const wtime* ws, in
   }
   arc_at2_decoded d;
   arc_at2_tags_decode(tg, &to, &d);
+  if (lc && lc->L) live_apply(lc, tg, &d, ws, nw);
   arc_result_build* R = arc_result_new(1);
   arc_arena* A = R->arena;
   arc_utt_build* u = &R->u[0];
@@ -621,6 +759,8 @@ static arc_result* run_ex(arc_at2* m, const float* H, int T, const wtime* ws, in
     if (hd->kind == ARC_AT2_WORD || hd->kind == ARC_AT2_WBIN) ns++;
   }
   u->spans = arc_calloc(sizeof(arc_span) * (size_t)(ns + 1));
+  float* word_p = arc_arena_alloc(A, sizeof(float) * (size_t)(nw + 1));
+  for (int w = 0; w < nw; ++w) word_p[w] = -1.0f;
   for (size_t k = 0; k < sizeof SPAN_HEADS / sizeof *SPAN_HEADS; ++k) {
     int h = arc_at2_tags_head_index(tg, SPAN_HEADS[k]);
     if (h < 0 || !head_out(m, h)) continue;
@@ -634,22 +774,26 @@ static arc_result* run_ex(arc_at2* m, const float* H, int T, const wtime* ws, in
         if (!u->aw[w].tag_name) {
           u->aw[w].tag_name = nm;
           u->aw[w].tag_begin = w == s->w0;
+          if (d.p[h] && w < d.rows[h]) word_p[w] = hd->kind == ARC_AT2_WBIN ? d.p[h][w] : d.p[h][(size_t)w * hd->n + s->label];
         }
     }
   }
   /* utterance labels: intent (intent2), act (none = no label) */
   int hi = arc_at2_tags_head_index(tg, "intent2"), ha = arc_at2_tags_head_index(tg, "act");
-  if (head_out(m, hi) && d.label[hi] >= 0) {
+  if (head_out(m, hi) && d.label[hi] >= 0 && d.shown[hi]) {
     u->intent = arc_at2_tags_head(tg, hi)->labels[d.label[hi]];
     u->intent_p = d.p[hi][d.label[hi]];
   }
-  if (head_out(m, ha) && d.label[ha] >= 0 && strcmp(arc_at2_tags_head(tg, ha)->labels[d.label[ha]], "<none>")) {
+  if (head_out(m, ha) && d.label[ha] >= 0 && d.shown[ha] && strcmp(arc_at2_tags_head(tg, ha)->labels[d.label[ha]], "<none>")) {
     u->act = arc_at2_tags_head(tg, ha)->labels[d.label[ha]];
     u->act_p = d.p[ha][d.label[ha]];
   }
   /* every head, for arc_utt_heads */
   int nh = arc_at2_tags_n_heads(tg);
   arc_head* heads = arc_arena_alloc(A, sizeof(arc_head) * (size_t)(nh + 1));
+  const float** hraw = d.calibrated ? arc_arena_alloc(A, sizeof(float*) * (size_t)(nh + 1)) : NULL;
+  const float** hthr = d.calibrated ? arc_arena_alloc(A, sizeof(float*) * (size_t)(nh + 1)) : NULL;
+  unsigned char* hshown = arc_arena_alloc(A, (size_t)nh + 1);
   int k = 0;
   for (int h = 0; h < nh; ++h) {
     if (!d.p[h] || !head_out(m, h)) continue;
@@ -667,11 +811,27 @@ static arc_result* run_ex(arc_at2* m, const float* H, int T, const wtime* ws, in
     x->p = p;
     x->label = d.label[h] >= 0 ? lb[d.label[h]] : NULL;
     x->label_p = d.label[h] >= 0 ? d.p[h][d.label[h]] : -1.0f;
+    hshown[k - 1] = d.shown[h];
+    if (hraw && d.p_raw[h]) {
+      float* q = arc_arena_alloc(A, sizeof(float) * (size_t)d.rows[h] * hd->n);
+      memcpy(q, d.p_raw[h], sizeof(float) * (size_t)d.rows[h] * hd->n);
+      hraw[k - 1] = q;
+    }
+    if (hthr && d.thr[h]) {
+      float* q = arc_arena_alloc(A, sizeof(float) * (size_t)hd->n);
+      memcpy(q, d.thr[h], sizeof(float) * (size_t)hd->n);
+      hthr[k - 1] = q;
+    }
   }
   R->heads = arc_arena_alloc(A, sizeof(*R->heads) * 2);
   memset(R->heads, 0, sizeof(*R->heads) * 2);
   R->heads[0].n = k;
   R->heads[0].h = heads;
+  R->heads[0].raw = hraw;
+  R->heads[0].thr = hthr;
+  R->heads[0].shown = hshown;
+  R->heads[0].word_p = word_p;
+  R->heads[0].n_word_p = nw;
   if (m->keep_trunk && to.trunk) {
     size_t nr = (size_t)(1 + to.T + to.W) * to.D;
     float* tr = arc_arena_alloc(A, sizeof(float) * nr);
@@ -779,7 +939,7 @@ static arc_result* run_ex(arc_at2* m, const float* H, int T, const wtime* ws, in
 
 static arc_result* run(arc_at2* m, const float* H, int T, const wtime* ws, int nw, const char* text, float t0, float t1,
                        const arc_options* o) {
-  return run_ex(m, H, T, ws, nw, text, t0, t1, o, 0);
+  return run_ex(m, H, T, ws, nw, text, t0, t1, o, 0, NULL);
 }
 
 arc_result* arc_at2_tag_words(arc_at2* m, const float* H, int T, const arc_ext_word* w, int n, const arc_options* o) {
@@ -868,6 +1028,30 @@ int arc_utt_heads(const arc_result* r, int i, const arc_head** heads) {
   return hb[i].n;
 }
 
+static const arc_utt_heads_b* heads_of(const arc_result* r, int i, int k) {
+  const arc_utt_heads_b* hb = arc_result_heads(r);
+  if (!r || !hb || i < 0 || i >= r->n_utts || k < 0 || k >= hb[i].n) return NULL;
+  return &hb[i];
+}
+const float* arc_utt_head_raw(const arc_result* r, int i, int k) {
+  const arc_utt_heads_b* b = heads_of(r, i, k);
+  if (!b) return NULL;
+  return b->raw && b->raw[k] ? b->raw[k] : b->h[k].p;
+}
+const float* arc_utt_head_thresholds(const arc_result* r, int i, int k) {
+  const arc_utt_heads_b* b = heads_of(r, i, k);
+  return b && b->thr ? b->thr[k] : NULL;
+}
+int arc_utt_head_shown(const arc_result* r, int i, int k) {
+  const arc_utt_heads_b* b = heads_of(r, i, k);
+  return b ? (b->shown ? b->shown[k] : 1) : 0;
+}
+float arc_utt_word_tag_p(const arc_result* r, int i, int w) {
+  const arc_utt_heads_b* hb = arc_result_heads(r);
+  if (!r || !hb || i < 0 || i >= r->n_utts || !hb[i].word_p || w < 0 || w >= hb[i].n_word_p) return -1.0f;
+  return hb[i].word_p[w];
+}
+
 /* ------------------------------------------------------------------ live streaming (arc_at2_stream_*) */
 #ifdef AT2_HAVE_ASR
 static arc_at2_asr* at2_asr(arc_at2* m) {
@@ -920,6 +1104,9 @@ struct arc_at2_stream {
   int* wc;
   unsigned char* stab;
   int n_wl;
+  /* the live display policy (NULL: raw_partial_tags) */
+  arc_at2_live* live;
+  live_ctx lc;
 };
 
 static void free_strs(char** v, int n) {
@@ -1002,8 +1189,9 @@ static void uw_free(uwords* u) {
   arc_free(u->text);
 }
 
-/* tag layer (+ names, + Hindi with beam hb; -1 none) over the open utterance's words and frames */
-static arc_result* tag_open(arc_at2_stream* s, const uwords* u, int hb) {
+/* tag layer (+ names, + Hindi with beam hb; -1 none) over the open utterance's words and frames; display: the live
+ * display policy on (TAGS / LIVE records), off for the FINAL */
+static arc_result* tag_open(arc_at2_stream* s, const uwords* u, int hb, int display) {
   int ffirst = 0, flast = 0, T = arc_at2_asr_stream_frames(s->as);
   arc_at2_asr_stream_token(s->as, s->tok0, &ffirst);
   arc_at2_asr_stream_token(s->as, arc_at2_asr_stream_tokens(s->as) - 1, &flast);
@@ -1017,7 +1205,13 @@ static arc_result* tag_open(arc_at2_stream* s, const uwords* u, int hb) {
   o.events = !s->c.no_events;
   o.trunk = 1;
   const float* H = f1 > f0 ? arc_at2_asr_stream_H(s->as, f0) : NULL;
-  return run_ex(s->m, H, H ? f1 - f0 : 0, u->wt, u->n, u->text, f0 * 0.08f, f1 * 0.08f, &o, hb);
+  live_ctx* lc = NULL;
+  if (display && s->live) {
+    s->lc.L = s->live;
+    s->lc.edge = (float)arc_at2_asr_stream_audio_s(s->as);
+    lc = &s->lc;
+  }
+  return run_ex(s->m, H, H ? f1 - f0 : 0, u->wt, u->n, u->text, f0 * 0.08f, f1 * 0.08f, &o, hb, lc);
 }
 
 static void emit(arc_at2_stream* s, int kind, const uwords* u, const arc_result* r, const char* hi, const char* st, float ms) {
@@ -1040,7 +1234,7 @@ static void finalize(arc_at2_stream* s) {
   if (u.n) {
     double t = arc_time_ms();
     int hb = s->c.hindi != ARC_AT2_HINDI_OFF && s->m->hindi ? s->c.hindi_beam : -1;
-    arc_result* r = tag_open(s, &u, hb);
+    arc_result* r = tag_open(s, &u, hb, 0);
     float ms = (float)(arc_time_ms() - t);
     const char* hi = r ? arc_utt_hindi(r, 0) : NULL;
     emit(s, ARC_AT2_OUT_FINAL, &u, r, hi, hi, ms);
@@ -1051,6 +1245,7 @@ static void finalize(arc_at2_stream* s) {
   s->tok0 = s->seen = n_tok;
   la_reset(s);
   stab_reset(s);
+  arc_at2_live_reset(s->live);
   s->tags_frames = 0;
   arc_at2_asr_stream_trim(s->as, flast - AT2S_LEAD - 1, n_tok);
 }
@@ -1071,7 +1266,8 @@ static void tags_emit(arc_at2_stream* s, const uwords* u, const arc_result* r, f
     wc[i] = same ? s->wc[i] + 1 : 1;
     wl[i] = arc_strdup(lab);
     wt[i] = arc_strdup(u->w[i].text);
-    st[i] = wc[i] >= 2 || u->w[i].end <= edge - 1.0;
+    /* the display policy's own stability (locked, or settled), else 2 equal updates or 1 s behind the edge */
+    st[i] = s->live ? (i < s->lc.n && s->lc.stable[i]) : (wc[i] >= 2 || u->w[i].end <= edge - 1.0);
   }
   stab_reset(s);
   s->wl = wl, s->wt = wt, s->wc = wc, s->stab = st, s->n_wl = n;
@@ -1081,7 +1277,7 @@ static void tags_emit(arc_at2_stream* s, const uwords* u, const arc_result* r, f
 static void live(arc_at2_stream* s, const uwords* u) {
   int want_hi = s->c.hindi == ARC_AT2_HINDI_LIVE && s->m->hindi;
   double t = arc_time_ms();
-  arc_result* r = tag_open(s, u, want_hi ? 1 : -1);
+  arc_result* r = tag_open(s, u, want_hi ? 1 : -1, 1);
   float ms = (float)(arc_time_ms() - t);
   const char* hi = want_hi && r ? arc_utt_hindi(r, 0) : NULL;
   char* stable = NULL;
@@ -1164,7 +1360,7 @@ static void after_push(arc_at2_stream* s) {
     if (!have_u) uw_get(s, &u), have_u = 1;
     if (u.n) {
       double t = arc_time_ms();
-      arc_result* r = tag_open(s, &u, -1);
+      arc_result* r = tag_open(s, &u, -1, 1);
       tags_emit(s, &u, r, (float)(arc_time_ms() - t));
       arc_result_free(r);
     }
@@ -1198,7 +1394,18 @@ arc_at2_stream* arc_at2_stream_open(arc_at2* m, const arc_at2_stream_config* c) 
   s->tags_every_s = s->c.tags_every_ms < 0 ? -1.0f : s->c.tags_every_ms > 0 ? s->c.tags_every_ms / 1000.0f
                                                     : (!strcmp(la, "70,1") ? 0.4f : 0.0f);
   s->m = m;
+  if (!s->c.raw_partial_tags) {   /* the display policy: the engine's defaults (calibration.json), then the config's */
+    arc_at2_live_params lp = m->live;
+    if (s->c.hold_margin) lp.margin = s->c.hold_margin < 0 ? 0.0f : s->c.hold_margin;
+    if (s->c.hold_updates) lp.hold = s->c.hold_updates < 0 ? 1 : s->c.hold_updates;
+    if (s->c.commit_s) lp.commit_s = s->c.commit_s < 0 ? 1e9f : s->c.commit_s;
+    if (s->c.utt_min_words) lp.utt_min_words = s->c.utt_min_words < 0 ? 0 : s->c.utt_min_words;
+    if (s->c.utt_pause_s) lp.utt_pause_s = s->c.utt_pause_s < 0 ? 0.0f : s->c.utt_pause_s;
+    if (s->c.first_show) lp.first_show = s->c.first_show > 0 ? s->c.first_show : 0;
+    s->live = arc_at2_live_new(&lp);
+  }
   if (!(s->as = arc_at2_asr_stream_open(a))) {
+    arc_at2_live_free(s->live);
     arc_free(s);
     tag_err(ARC_E_RUNTIME);
     return NULL;
@@ -1285,5 +1492,7 @@ void arc_at2_stream_close(arc_at2_stream* s) {
 #endif
   la_reset(s);
   stab_reset(s);
+  arc_at2_live_free(s->live);
+  arc_free(s->lc.stable);
   arc_free(s);
 }

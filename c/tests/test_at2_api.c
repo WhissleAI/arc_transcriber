@@ -43,6 +43,7 @@ int main(int argc, char** argv) {
     fprintf(stderr, "create: %s\n", err);
     return 1;
   }
+  arc_at2_set_calibration(m, 0);   /* the PyTorch reference is the raw model (a calibration.json in V2_DIR is ignored) */
   /* names list */
   char p[1500];
   snprintf(p, sizeof p, "%s/lists/list_%d.json", argv[2], list);

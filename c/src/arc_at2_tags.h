@@ -68,8 +68,19 @@ int arc_at2_tags_run(arc_at2_tags* t, arc_pool* pool, const float* H, int T, int
                      const int* piece_word, int L, int keep_debug, arc_at2_tag_out* out);
 void arc_at2_tag_out_free(arc_at2_tag_out* o);
 
-/* Decoded tags. Spans: WORD heads = maximal runs of one non-zero argmax class (label = that class, p = its mean
- * softmax probability); WBIN = runs of sigmoid >= 0.5 (label 1); FRAME = per class, runs of frames with sigmoid >= 0.5
+/* Post-hoc calibration (MODEL/calibration.json, written by the calibration fit on the dev split; see
+ * c/docs/at2_calibration.md): per path ("audio" when encoder frames are given, "text" for words alone) and head, a
+ * temperature T (probabilities = softmax / sigmoid of logit / T) and decision thresholds on the calibrated scale. Loaded
+ * calibration is used by arc_at2_tags_decode unless switched off (then decode is the raw model, exactly as without it). */
+int arc_at2_tags_load_calibration(arc_at2_tags* t, const char* path);   /* 0 loaded, 1 no such file, -1 bad (arc_seterr) */
+int arc_at2_tags_has_calibration(const arc_at2_tags* t);
+void arc_at2_tags_set_calibrated(arc_at2_tags* t, int on);              /* default on once loaded */
+int arc_at2_tags_calibrated(const arc_at2_tags* t);                    /* loaded and on */
+void arc_at2_tags_set_abstain(arc_at2_tags* t, int on);   /* CLS / SOFT shown = p >= threshold (default off: shown 1) */
+const arc_json* arc_at2_tags_calibration_json(const arc_at2_tags* t);  /* the parsed file, or NULL */
+
+/* Decoded tags. Spans: WORD heads = maximal runs of one non-zero argmax class (calibrated: of the thresholded class)
+ * (label = that class, p = its mean softmax probability); WBIN = runs of sigmoid >= 0.5 (calibrated: >= threshold); FRAME = per class, runs of frames with sigmoid >= 0.5
  * (w0 / w1 are frames, label the class); FBIN = runs of frames >= 0.5. In head order, then class, then position. */
 typedef struct {
   int head, label, w0, w1;
@@ -81,6 +92,13 @@ typedef struct {
                      * WORD softmax [W, n]; WBIN / FRAME / FBIN sigmoid [rows, n]; SEC [S, n]; NULL: not computed */
   int* rows;        /* rows of p (S = ceil(T * 0.08) for SEC) */
   int* label;       /* CLS: argmax, else -1 */
+  int calibrated;   /* 1: p, label rules and spans use the calibration */
+  float** p_raw;    /* calibrated: per head the uncalibrated probabilities (as p would be without it), else NULL */
+  float** thr;      /* calibrated: per head n decision thresholds on p's scale (> 1: never), NULL: no rule (argmax /
+                     * 0.5). WORD: a word gets class c* = argmax_{c>=1} p only if p[c*] >= thr[c*] (thr[0] unused);
+                     * WBIN / BIN / MBIN / SOFT_MB: p[c] >= thr[c]; CLS / SOFT: the argmax is shown only if its p >= thr */
+  unsigned char* shown;   /* per head: CLS / SOFT with abstain on: 0 when the calibrated argmax is below its threshold
+                           * or the head is off; else 1 */
   int n_spans;
   arc_at2_span* spans;
 } arc_at2_decoded;

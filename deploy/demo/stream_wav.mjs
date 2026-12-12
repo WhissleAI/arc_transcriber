@@ -7,12 +7,13 @@
 // word was first shown (flicker), changes after it was marked stable, and utterance-chip (intent, act, emotion, topic)
 // changes per utterance. Nothing is played aloud.
 //   node deploy/demo/stream_wav.mjs file.wav [--url ws://127.0.0.1:8090/v1/realtime] [--lookahead 70,6] [--hindi final|live|off]
-//        [--names names.json] [--fast] [--quiet]
+//        [--names names.json] [--fast] [--quiet] [--raw-tags] [--calibrated 0] [--hold-margin m] [--hold-updates k]
+//        [--commit-s L] [--utt-min-words N] [--utt-pause-s s] [--first-show 1|-1]
 import { readFileSync } from 'node:fs';
 
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 && i + 1 < args.length ? args[i + 1] : d; };
-const file = args.find((a, i) => !a.startsWith('--') && (i === 0 || !args[i - 1].startsWith('--') || ['--fast', '--quiet'].includes(args[i - 1])));
+const file = args.find((a, i) => !a.startsWith('--') && (i === 0 || !args[i - 1].startsWith('--') || ['--fast', '--quiet', '--raw-tags'].includes(args[i - 1])));
 if (!file) { console.error('usage: node stream_wav.mjs file.wav [--url ...] [--lookahead 70,6] [--hindi final|live|off] [--names f] [--fast]'); process.exit(2); }
 const url = opt('--url', 'ws://127.0.0.1:8090/v1/realtime');
 const fast = args.includes('--fast'), quiet = args.includes('--quiet');
@@ -38,6 +39,13 @@ function readWav(p) {
 const pcm = readWav(file);
 const q = new URLSearchParams({ lookahead: opt('--lookahead', '70,6'), hindi: opt('--hindi', 'final') });
 if (opt('--hindi-every')) q.set('hindi_every', opt('--hindi-every'));
+// live display policy (server defaults come from the model's calibration.json): --raw-tags, --calibrated 0, --hold-margin m,
+// --hold-updates k, --commit-s L, --utt-min-words N, --utt-pause-s s, --first-show 1|-1
+if (args.includes('--raw-tags')) q.set('partial_tags_raw', '1');
+for (const k of ['calibrated', 'hold_margin', 'hold_updates', 'commit_s', 'utt_min_words', 'utt_pause_s', 'first_show']) {
+  const v = opt('--' + k.replace(/_/g, '-'));
+  if (v !== undefined) q.set(k, v);
+}
 const ws = new WebSocket(`${url}?${q}`);
 ws.binaryType = 'arraybuffer';
 const sentAt = [];   // [samples sent, performance.now()]
@@ -57,7 +65,8 @@ function lastVoiced(t0, t1) {
 const wordSeen = new Map(), wordText = new Map(), firstTag = new Map(), shown = new Map(), stableAt = new Map();
 const flips = new Map(), flipsAfterStable = new Map(), chipSeq = new Map();
 let ptags = 0, ptagMs = [], finalFlips = 0;
-const chipKey = (m) => [m.intent?.label, m.act?.label, m.heads?.emo?.label, m.heads?.subject?.label].join('|');
+const shownLabel = (x) => (x && x.shown !== false ? x.label : undefined);   // hidden: calibrated abstain / live display
+const chipKey = (m) => [m.intent?.label, m.act?.label, shownLabel(m.heads?.emo), shownLabel(m.heads?.subject)].join('|');
 function noteTags(m, final) {
   const now = performance.now();
   (m.words || []).forEach((w, i) => {

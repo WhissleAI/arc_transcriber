@@ -86,11 +86,12 @@ static char* read_all(const char* p) {
 
 int main(int argc, char** argv) {
   if (argc < 3) {
-    fprintf(stderr, "usage: %s V2_DIR|NAME file.wav [--threads N] [--lookahead 70,6] [--chunk-ms 100] [--hindi final|live|off] "
+    fprintf(stderr, "usage: %s V2_DIR|NAME file.wav [--threads N] [--lookahead 70,6] [--uncalibrated] [--chunk-ms 100] [--hindi final|live|off] "
                     "[--hindi-every 1] [--int8] [--names FILE] [--endpoint-ms 640] [--check]\n", argv[0]);
     return 2;
   }
   int threads = 4, chunk_ms = 100, hindi = ARC_AT2_HINDI_FINAL, hint8 = 0, ep = 0, check = 0, quiet = 0;
+  int uncal = 0;
   float every = 1.0f;
   const char *look = "70,6", *names = NULL;
   for (int i = 3; i < argc; ++i) {
@@ -102,6 +103,7 @@ int main(int argc, char** argv) {
       hindi = !strcmp(v, "off") ? ARC_AT2_HINDI_OFF : !strcmp(v, "live") ? ARC_AT2_HINDI_LIVE : ARC_AT2_HINDI_FINAL;
     } else if (!strcmp(argv[i], "--hindi-every") && i + 1 < argc) every = (float)atof(argv[++i]);
     else if (!strcmp(argv[i], "--int8")) hint8 = 1;
+    else if (!strcmp(argv[i], "--uncalibrated")) uncal = 1;
     else if (!strcmp(argv[i], "--names") && i + 1 < argc) names = argv[++i];
     else if (!strcmp(argv[i], "--endpoint-ms") && i + 1 < argc) ep = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--check")) check = 1;
@@ -123,6 +125,7 @@ int main(int argc, char** argv) {
     fprintf(stderr, "create: %s\n", err);
     return 1;
   }
+  if (uncal) arc_at2_set_calibration(m, 0);   /* --uncalibrated: the raw model even with a calibration.json */
   if (hindi != ARC_AT2_HINDI_OFF) {
     arc_at2_hindi_config hc;
     arc_at2_hindi_config_default(&hc);
