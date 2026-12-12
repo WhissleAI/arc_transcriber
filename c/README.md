@@ -215,6 +215,8 @@ phonetic key) turn `not_in_list` / `abstain` into `linked` (`arc_name.via` "alia
 | int8 tag layer | 125 / 21,910 decoded items differ (0.6 %) |
 | float16 n-gram table | link decisions identical, p within 6.8e-5 |
 | public API (`arc_at2_tag_words` / `arc_at2_tag_text`) | tags, intent and names records identical (`build/test_at2_api`) |
+| streamed encoder (`[70,1]` ASR reference H + streamed words, `--enc-from`) | C vs PyTorch on the same inputs: 21,878 / 21,878 decoded identical, 324 link decisions identical |
+| streamed vs offline pass (PyTorch, same tag layer) | words identical on 27 / 40 clips (the streamed tail drops final pieces on 13); there: word classes 2,239 / 2,244, link decisions 123 / 123; utterance labels 546 / 560 overall |
 
 ```bash
 python tools/dump_at2_tags.py --model-code MODEL_CODE --asr final_asr.nemo --tag final_tag.pt --refset REFSET \
@@ -224,8 +226,8 @@ build/test_at2_link V2/tags REF [--c-trunk]
 build/test_at2_api V2 REF
 ```
 
-Speed (CPU, 4 threads, x86-64 AVX2): the tag layer adds about 10 ms per second of audio (RTFx ~100 on its own; the
-text path ~1.4 ms per utterance); linking costs 1-3 ms per mention for lists of 10-100 entries and ~9 ms for 10,000
+Speed (CPU, 4 threads, x86-64 AVX2, a shared 48-core machine under load): the tag layer adds about 10-15 ms per
+second of audio (RTFx ~70-100 on its own; int8 ~8.5 ms); linking costs 1-3 ms per mention for lists of 10-100 entries and ~9 ms for 10,000
 (+ ~8 ms for the string snap); encoding a 10,000-entry list takes ~0.6 s, once.
 
 ## Speed and memory
