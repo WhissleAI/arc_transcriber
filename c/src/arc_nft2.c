@@ -554,6 +554,8 @@ static int npz_f32(const char* path, const char* member, float* out, int cap) {
   return rc;
 }
 
+int arc_npz_f32(const char* path, const char* member, float* out, int cap) { return npz_f32(path, member, out, cap); }
+
 /* nft2._spm_scores: piece scores from a sentencepiece ModelProto (field 1: SentencePiece {1: piece, 2: score}) */
 static int spm_scores(const unsigned char* b, size_t n, double* out, int cap) {
   size_t i = 0;

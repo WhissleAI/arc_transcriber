@@ -3,7 +3,7 @@
 What the ASR part of libarc gives the tag part and the Hindi part. Owner: the ASR part (`at2-c-asr`). If you need a
 change, say so on the `at2-c` branch and it will be made here first, then in code.
 
-Status: v1.1 (tokenizer: SPM-BPE, owned by the tag part). Shapes are fixed by the checkpoint; the C names are the planned ones and may still be renamed, but the
+Status: v1.2 (tail padding + `T_audio`; tokenizer: SPM-BPE, owned by the tag part). Shapes are fixed by the checkpoint; the C names are the planned ones and may still be renamed, but the
 data will not change.
 
 ## Model
@@ -13,9 +13,12 @@ data will not change.
   (kernel 9), `dw_striding` subsampling x8 (one encoder frame = 80 ms).
 - Front end: 128 log-mel bins, 16 kHz, n_fft 512, window 400 (Hann, symmetric, centred in 512), hop 160,
   pre-emphasis 0.97, |STFT|^2, `log(fb @ p + 2^-24)`, no normalisation, no dither at inference,
-  `stft_center` with zero padding. Mel frames: `n_samples // 160 + 1`, the last one set to 0 (the
-  preprocessor masks frames from `n // 160` on to its pad value), and all of them are streamed, exactly as NeMo's
-  `CacheAwareStreamingAudioBuffer` does.
+  `stft_center` with zero padding. Streamed mel frames: the preprocessor's valid length, `n // 160`
+  (not the masked extra STFT frame NeMo's `CacheAwareStreamingAudioBuffer` also feeds).
+- End of utterance: `tail_pad_s` (config, 0.5 s) of silence is appended before streaming. Without it the stream
+  drops the short last chunk and the last word or two (13 of 40 reference clips lost words or final punctuation);
+  with it the last words get their lookahead (the streamed transcript is then often *better* than the offline pass,
+  which has no right context at the end).
 - RNNT: SentencePiece vocabulary of 1024 pieces, blank = 1024 (so 1025 logits). Prediction net: embedding 640,
   2-layer LSTM 640. Joint: `enc 1024 -> 640`, `pred 640 -> 640`, ReLU, `640 -> 1025`. Greedy, at most 10 symbols per
   encoder frame.
@@ -83,11 +86,12 @@ One object per utterance (C: `arc_at2_hyp`, header `c/src/arc_at2_asr.h`; Python
 | field | shape / type | meaning |
 |---|---|---|
 | `H` | [T, 1024] f32, time-major | final encoder output (after layer 24's `norm_out`), all chunks concatenated. **This is `enc` for the TagLayer** (transpose to (1, 1024, T); `enc_len = T`). |
-| `T` | int | encoder frames; frame t covers [t*80, (t+1)*80) ms of the input |
+| `T` | int | encoder frames incl. the tail padding's; frame t covers [t*80, (t+1)*80) ms of the input |
+| `T_audio` | int | frames covering the clip: the full-sequence encoder length of `n // 160` mel frames (3 x `L // 2 + 1`); **the TagLayer gets `H[:T_audio]`**, the same length as the offline pass |
 | `ids` | [n_tok] i32 | greedy RNNT piece ids (0..1023), in emission order |
 | `frames` | [n_tok] i32 | encoder frame of each piece |
 | `logp` | [n_tok] f32 | log softmax of the emitted piece under the joint (confidence) |
-| `words` | [n_words] | `text` (UTF-8, `▁` removed), `p0, p1` (piece span [p0, p1) into `ids`), `start = frames[p0]*0.08`, `end = (frames[p1-1]+1)*0.08` s |
+| `words` | [n_words] | `text` (UTF-8, `▁` removed), `p0, p1` (piece span [p0, p1) into `ids`), `start = frames[p0]*0.08`, `end = (frames[p1-1]+1)*0.08` s, clamped to the clip's duration |
 | `text` | UTF-8 | words joined by one space = NeMo's hypothesis text |
 
 Word boundaries: a piece starting with `▁` (U+2581) opens a word; other pieces continue it. A leading-`▁`-only piece
