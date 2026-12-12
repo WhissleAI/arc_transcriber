@@ -138,6 +138,11 @@ const arc_head* h;
 int nh = arc_utt_heads(r, 0, &h);                     /* every head's read-out */
 ```
 
+`arc_at2_open(dir, &config, ...)` picks what loads: components (ASR, tags, linker, Hindi), the tag heads to compute,
+precision, threads, lookahead, mmap or in-memory load, or the C parts from memory buffers. It also checks the bundle's
+`MANIFEST.json` `min_libarc`. Errors carry `arc_last_error_code()` categories. See the developer docs in
+[docs/v2](../docs/v2/README.md): recipes per use case, the tag catalogue, the C and Python API, and prebuilt binaries.
+
 `arc_at2_tag_words(m, H, T, words, n, opt)` tags another recogniser's words, with or without the v2 encoder frames.
 Results are ordinary `arc_result`s: `arc_utt.tags` are the word heads' spans (`ent`, `num`, `pii`, `tox`, then
 `claim_w` as `"claim"`) with their v2 labels (`entity.mention.person`, `entity.number.percent`, ...), `arc_word.tag` the
