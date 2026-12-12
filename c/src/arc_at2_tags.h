@@ -40,6 +40,10 @@ void arc_at2_tags_free(arc_at2_tags* t);
 int arc_at2_tags_n_heads(const arc_at2_tags* t);
 const arc_at2_head* arc_at2_tags_head(const arc_at2_tags* t, int i);
 int arc_at2_tags_head_index(const arc_at2_tags* t, const char* name);   /* -1 if absent */
+/* which heads arc_at2_tags_run computes: on[n_heads] (copied), NULL = all. A skipped head is not projected and has no
+ * logits (rows 0), so decode and every consumer see it as absent. */
+void arc_at2_tags_enable(arc_at2_tags* t, const unsigned char* on);
+int arc_at2_tags_enabled(const arc_at2_tags* t, int h);
 const arc_at2_spm* arc_at2_tags_spm(const arc_at2_tags* t);
 int arc_at2_tags_dim(const arc_at2_tags* t);     /* 512 */
 int arc_at2_tags_d_enc(const arc_at2_tags* t);   /* 1024 */

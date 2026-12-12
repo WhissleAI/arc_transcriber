@@ -58,6 +58,7 @@ struct arc_file {
   void* map;
   size_t map_len;
   int mapped;
+  int borrowed;    /* map points into a caller's buffer (arc_vfs): not freed */
   arc_tensor* t;   /* sorted by name */
   int n;
   arc_json* meta;  /* __metadata__ object or NULL */
@@ -107,6 +108,18 @@ arc_file* arc_file_open(const char* path) {
   if (!f) return NULL;
   f->path = arc_strdup(path);
   if (!f->path) goto fail;
+  const arc_vfs_entry* ve = arc_vfs_find(path);
+  if (ve) {
+    f->map = (void*)ve->data;
+    f->map_len = ve->size;
+    f->borrowed = 1;
+  } else if (arc_vfs_read_all()) {
+    char* d;
+    size_t n;
+    if (arc_read_file(path, &d, &n)) goto fail;
+    f->map = d;
+    f->map_len = n;
+  } else {
 #ifdef _WIN32
   {
     char* d;
@@ -140,6 +153,7 @@ arc_file* arc_file_open(const char* path) {
     f->mapped = 1;
   }
 #endif
+  }
   if (f->map_len < 8) {
     arc_seterr("%s: not a safetensors file", path);
     goto fail;
@@ -238,10 +252,13 @@ void arc_file_close(arc_file* f) {
   for (int i = 0; i < f->n; ++i) arc_free(f->t[i].name);   /* f->t is NULL when f->n == 0 */
   arc_free(f->t);
   arc_json_free(f->meta);
+  if (f->borrowed) {
+    /* the caller's buffer */
+  }
 #ifndef _WIN32
-  if (f->mapped && f->map) munmap(f->map, f->map_len);
-  else
+  else if (f->mapped && f->map) munmap(f->map, f->map_len);
 #endif
+  else
     arc_free(f->map);
   arc_free(f->path);
   arc_free(f);

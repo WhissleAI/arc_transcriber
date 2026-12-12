@@ -19,22 +19,57 @@
 #endif
 
 struct arc_at2 {
-  char* dir;
+  char* dir;              /* NULL: loaded from blobs only (no folder) */
   arc_pool* pool;
   int threads;
-  arc_at2_tags* tags;
-  arc_at2_linker* linker;
+  arc_at2_tags* tags;     /* NULL when the config leaves ARC_AT2_TAGS out */
+  arc_at2_linker* linker; /* NULL when the config leaves ARC_AT2_LINKER out */
   arc_at2_list* list;
-  void* asr;   /* arc_at2_asr*, opened on first use */
+  void* asr;   /* arc_at2_asr*, opened at arc_at2_open (ARC_AT2_ASR) or on first use (default components) */
   int asr_tried;
-  arc_at2_hindi* hindi;   /* arc_at2_set_hindi: translate each final (off by default) */
+  arc_at2_hindi* hindi;   /* arc_at2_set_hindi / ARC_AT2_HINDI: translate each final (off by default) */
   int hindi_num;          /* its config's num_placeholders */
+  int hindi_int8;         /* the Hindi step graph loaded is the 8-bit one (-1: no Hindi) */
   int keep_trunk;         /* arc_at2_keep_trunk: the trunk rows in each result */
   char lookahead[16];     /* arc_at2_set_lookahead; empty = the ASR config's default */
+  /* arc_at2_open */
+  int components;         /* ARC_AT2_* actually requested (0 = the default: tags + linker, ASR on first use) */
+  int precision, load, hindi_beam;
+  unsigned char* out_on;  /* per tag head: reported (the config's heads), NULL = all */
+  int n_streams;          /* open streams (at most one) */
+  char* model_name;       /* MANIFEST.json name / model_version / min_libarc ("" when absent) */
+  char* model_version;
+  char* min_libarc;
 };
 
+/* ------------------------------------------------------------------ errors (arc_last_error / arc_last_error_code) */
+#define FAIL_NULL(code, ...) do { arc_seterr_code(code, __VA_ARGS__); return NULL; } while (0)
+#define FAIL_INT(code, ...) do { arc_seterr_code(code, __VA_ARGS__); return -1; } while (0)
+/* keep the message an inner call left, give it a category (ARC_E_OTHER when the inner call set none) */
+static void tag_err(int code) {
+  if (!arc_geterr_code()) arc_seterr_code_only(code);
+  if (!arc_geterr()[0]) arc_seterr("%s", arc_error_name(code));
+}
+
+const char* arc_error_name(int code) {
+  switch (code) {
+    case ARC_OK: return "ok";
+    case ARC_E_ARG: return "invalid argument";
+    case ARC_E_MODEL: return "model file missing or malformed";
+    case ARC_E_VERSION: return "model / library version mismatch";
+    case ARC_E_UNSUPPORTED: return "not built in or not loaded";
+    case ARC_E_STATE: return "wrong state for this call";
+    case ARC_E_NOMEM: return "out of memory";
+    case ARC_E_RUNTIME: return "inference failed";
+    default: return "error";
+  }
+}
+
 int arc_at2_set_lookahead(arc_at2* m, const char* lookahead) {
-  if (!m || (lookahead && strlen(lookahead) >= sizeof m->lookahead)) return -1;
+  arc_clearerr();
+  if (!m) FAIL_INT(ARC_E_ARG, "arc_at2_set_lookahead: NULL model");
+  if (lookahead && strlen(lookahead) >= sizeof m->lookahead) FAIL_INT(ARC_E_ARG, "arc_at2_set_lookahead: \"%.40s\" is not a lookahead (\"70,1\" or \"70,6\")", lookahead);
+  if (m->n_streams) FAIL_INT(ARC_E_STATE, "arc_at2_set_lookahead: a stream is open on this model (close it first)");
   snprintf(m->lookahead, sizeof m->lookahead, "%s", lookahead ? lookahead : "");
 #ifdef AT2_HAVE_ASR
   arc_at2_asr_destroy((arc_at2_asr*)m->asr);
@@ -44,38 +79,80 @@ int arc_at2_set_lookahead(arc_at2* m, const char* lookahead) {
   return 0;
 }
 
+static int file_exists(const char* p) {
+  if (arc_vfs_find(p)) return 1;
+  FILE* f = fopen(p, "rb");
+  if (f) fclose(f);
+  return f != NULL;
+}
+
+/* the Hindi step graph for a precision: the requested one where both files exist, else the one that does */
+static int hindi_pick_int8(const char* dir, int precision) {
+  char p[1200];
+  snprintf(p, sizeof p, "%s/hindi/hindi_step.onnx", dir);
+  int f32 = file_exists(p);
+  snprintf(p, sizeof p, "%s/hindi/hindi_step.int8.onnx", dir);
+  int i8 = file_exists(p);
+  if (f32 && i8) return precision == ARC_AT2_PRECISION_INT8;
+  return i8;
+}
+
 int arc_at2_set_hindi(arc_at2* m, int on, const arc_at2_hindi_config* c, char* err, size_t err_len) {
-  if (!m) return -1;
+  arc_clearerr();
+  if (err && err_len) err[0] = 0;
+  if (!m) FAIL_INT(ARC_E_ARG, "arc_at2_set_hindi: NULL model");
+  if (m->n_streams) FAIL_INT(ARC_E_STATE, "arc_at2_set_hindi: a stream is open on this model (close it first)");
   arc_at2_hindi_free(m->hindi);
   m->hindi = NULL;
+  m->hindi_int8 = -1;
   if (!on) return 0;
-  arc_at2_hindi_config d;
-  if (!c) {
-    arc_at2_hindi_config_default(&d);
-    d.threads = m->threads;
-    c = &d;
+  int rc = -1;
+  if (!m->tags) arc_seterr_code(ARC_E_STATE, "Hindi needs the tag layer (ARC_AT2_TAGS in arc_at2_config.components)");
+  else if (!m->dir) arc_seterr_code(ARC_E_UNSUPPORTED, "Hindi needs a model folder (its ONNX graphs cannot be loaded from blobs)");
+  else {
+    arc_at2_hindi_config d;
+    if (!c) {
+      arc_at2_hindi_config_default(&d);
+      d.threads = m->threads;
+      d.int8 = hindi_pick_int8(m->dir, m->precision);
+      if (m->hindi_beam > 0) d.beam = m->hindi_beam;
+      c = &d;
+    }
+    char p[1200], e2[1024] = "";
+    snprintf(p, sizeof p, "%s/hindi", m->dir);
+    m->hindi = arc_at2_hindi_create(p, c, e2, sizeof e2);
+    m->hindi_num = c->num_placeholders;
+    if (m->hindi) {
+      m->hindi_int8 = hindi_pick_int8(m->dir, c->int8 ? ARC_AT2_PRECISION_INT8 : ARC_AT2_PRECISION_FP32);
+      rc = 0;
+    } else
+      arc_seterr_code(strstr(e2, "without ONNX Runtime") ? ARC_E_UNSUPPORTED : ARC_E_MODEL, "%s", e2[0] ? e2 : "Hindi head: load failed");
   }
-  char p[1200];
-  snprintf(p, sizeof p, "%s/hindi", m->dir);
-  m->hindi = arc_at2_hindi_create(p, c, err, err_len);
-  m->hindi_num = c->num_placeholders;
-  return m->hindi ? 0 : -1;
+  if (rc && err && err_len) snprintf(err, err_len, "%s", arc_last_error());
+  return rc;
 }
 
 void arc_at2_keep_trunk(arc_at2* m, int on) {
   if (m) m->keep_trunk = on;
 }
 
-static int file_exists(const char* p) {
-  FILE* f = fopen(p, "rb");
-  if (f) fclose(f);
-  return f != NULL;
-}
-
 int arc_model_kind(const char* dir) {
   char p[1200];
   snprintf(p, sizeof p, "%s/tags/tags.json", dir);
   if (file_exists(p)) return ARC_MODEL_AT2;
+  snprintf(p, sizeof p, "%s/asr/config.json", dir);
+  if (file_exists(p)) {   /* an ASR-only v2 folder */
+    char* t = NULL;
+    size_t n = 0;
+    int k = ARC_MODEL_UNKNOWN;
+    if (!arc_read_file(p, &t, &n)) {
+      arc_json* j = arc_json_parse(t, n);
+      if (j && !strncmp(arc_json_str(arc_json_get(j, "format"), ""), "arc-at2-asr", 11)) k = ARC_MODEL_AT2;
+      arc_json_free(j);
+      arc_free(t);
+    }
+    if (k) return k;
+  }
   snprintf(p, sizeof p, "%s/config.json", dir);
   char* t = NULL;
   size_t n = 0;
@@ -89,21 +166,215 @@ int arc_model_kind(const char* dir) {
   return k;
 }
 
-arc_at2* arc_at2_create(const char* dir, int threads, char* err, size_t err_len) {
-  arc_seterr("%s", "");
-  arc_at2* m = arc_calloc(sizeof *m);
+/* ------------------------------------------------------------------ versions */
+/* "1.6.0" -> 1006000 (major * 1e6 + minor * 1e3 + patch, each part capped at 999); -1 if not a version */
+static long version_num(const char* v) {
+  if (!v || !*v) return -1;
+  long part[3] = {0, 0, 0};
+  int k = 0;
+  const char* p = v;
+  if (*p == 'v') p++;
+  if (*p < '0' || *p > '9') return -1;
+  while (*p && k < 3) {
+    if (*p >= '0' && *p <= '9') {
+      long x = 0;
+      while (*p >= '0' && *p <= '9') x = x * 10 + (*p++ - '0');
+      part[k] = x > 999 ? 999 : x;
+    } else if (*p == '.') {
+      k++;
+      p++;
+    } else
+      break;   /* "-rc1", "+build": ignored */
+  }
+  return part[0] * 1000000L + part[1] * 1000L + part[2];
+}
+
+int arc_version_compare(const char* a, const char* b) {
+  long x = version_num(a), y = version_num(b);
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+
+/* MANIFEST.json (optional): model_version, min_libarc. 0 / -1 (ARC_E_VERSION / ARC_E_MODEL). */
+static int read_manifest(arc_at2* m, const char* dir) {
+  m->model_name = arc_strdup("");
+  m->model_version = arc_strdup("");
+  m->min_libarc = arc_strdup("");
   char p[1200];
-  if (threads <= 0) threads = 4;
-  m->threads = threads;
-  m->dir = arc_strdup(dir);
-  m->pool = arc_pool_create(threads);
-  snprintf(p, sizeof p, "%s/tags", dir);
-  if (!(m->tags = arc_at2_tags_load(p)) || !(m->linker = arc_at2_linker_load(p))) {
-    if (err && err_len) snprintf(err, err_len, "%s", arc_geterr());
-    arc_at2_destroy(m);
+  snprintf(p, sizeof p, "%s/MANIFEST.json", dir ? dir : "");
+  if (!file_exists(p)) return 0;   /* bundles without a manifest load as before */
+  char* t = NULL;
+  size_t n = 0;
+  if (arc_read_file(p, &t, &n)) FAIL_INT(ARC_E_MODEL, "%s: unreadable", p);
+  arc_json* j = arc_json_parse(t, n);
+  arc_free(t);
+  if (!j) FAIL_INT(ARC_E_MODEL, "%s: not valid JSON", p);
+  const char* nm = arc_json_str(arc_json_get(j, "name"), "");
+  const char* mv = arc_json_str(arc_json_get(j, "model_version"), "");
+  const char* ml = arc_json_str(arc_json_get(j, "min_libarc"), "");
+  arc_free(m->model_name), arc_free(m->model_version), arc_free(m->min_libarc);
+  m->model_name = arc_strdup(nm);
+  m->model_version = arc_strdup(mv);
+  m->min_libarc = arc_strdup(ml);
+  arc_json_free(j);
+  if (m->min_libarc[0]) {
+    if (version_num(m->min_libarc) < 0) FAIL_INT(ARC_E_MODEL, "%s: min_libarc \"%.40s\" is not a version (MAJOR.MINOR.PATCH)", p, m->min_libarc);
+    if (arc_version_compare(ARC_VERSION, m->min_libarc) < 0)
+      FAIL_INT(ARC_E_VERSION,
+               "model %s%s%s needs libarc >= %s, but this libarc is %s: update libarc (rebuild from a newer arc_transcriber, "
+               "or a newer prebuilt release), or use a model bundle made for libarc %s",
+               m->model_name[0] ? m->model_name : (dir ? dir : "(blobs)"), m->model_version[0] ? " " : "", m->model_version,
+               m->min_libarc, ARC_VERSION, ARC_VERSION);
+  }
+  return 0;
+}
+
+/* ------------------------------------------------------------------ load config */
+void arc_at2_config_default(arc_at2_config* c) {
+  if (!c) return;
+  memset(c, 0, sizeof *c);
+  c->components = ARC_AT2_COMPONENTS_DEFAULT;
+  c->precision = ARC_AT2_PRECISION_AUTO;
+  c->threads = 4;
+  c->hindi_beam = 0;
+  c->hindi_num_placeholders = -1;
+  c->load = ARC_AT2_LOAD_MMAP;
+}
+
+#ifdef AT2_HAVE_ASR
+static arc_at2_asr* at2_asr(arc_at2* m);
+#endif
+
+static arc_at2* open_impl(const char* dir, const arc_at2_config* c) {
+  int comp = c->components;
+  if (comp & ~(ARC_AT2_ASR | ARC_AT2_TAGS | ARC_AT2_LINKER | ARC_AT2_HINDI))
+    FAIL_NULL(ARC_E_ARG, "arc_at2_config.components: unknown bits 0x%x (ARC_AT2_ASR | ARC_AT2_TAGS | ARC_AT2_LINKER | ARC_AT2_HINDI)", comp);
+  int eff = comp ? comp : ARC_AT2_TAGS | ARC_AT2_LINKER;
+  if ((eff & ARC_AT2_LINKER) && !(eff & ARC_AT2_TAGS))
+    FAIL_NULL(ARC_E_ARG, "arc_at2_config.components: ARC_AT2_LINKER needs ARC_AT2_TAGS (names are linked from the tag layer's entity spans)");
+  if ((eff & ARC_AT2_HINDI) && !(eff & ARC_AT2_TAGS))
+    FAIL_NULL(ARC_E_ARG, "arc_at2_config.components: ARC_AT2_HINDI needs ARC_AT2_TAGS (the Hindi head reads the tag trunk)");
+  if (c->n_heads > 0 && !(eff & ARC_AT2_TAGS)) FAIL_NULL(ARC_E_ARG, "arc_at2_config.heads: the tag heads need ARC_AT2_TAGS");
+  if (c->n_heads > 0 && !c->heads) FAIL_NULL(ARC_E_ARG, "arc_at2_config.heads: NULL with n_heads %d", c->n_heads);
+  if (c->precision < ARC_AT2_PRECISION_AUTO || c->precision > ARC_AT2_PRECISION_FP32)
+    FAIL_NULL(ARC_E_ARG, "arc_at2_config.precision: %d (ARC_AT2_PRECISION_AUTO / _INT8 / _FP32)", c->precision);
+  if (c->load != ARC_AT2_LOAD_MMAP && c->load != ARC_AT2_LOAD_READ)
+    FAIL_NULL(ARC_E_ARG, "arc_at2_config.load: %d (ARC_AT2_LOAD_MMAP / _READ)", c->load);
+  if (c->threads < 0) FAIL_NULL(ARC_E_ARG, "arc_at2_config.threads: %d (0 = 4)", c->threads);
+  if (c->n_blobs < 0 || (c->n_blobs > 0 && !c->blobs)) FAIL_NULL(ARC_E_ARG, "arc_at2_config.blobs: NULL with n_blobs %d", c->n_blobs);
+  if (c->lookahead && strlen(c->lookahead) >= 16) FAIL_NULL(ARC_E_ARG, "arc_at2_config.lookahead: \"%.40s\" (\"70,1\" or \"70,6\")", c->lookahead);
+  if (!dir && !c->n_blobs) FAIL_NULL(ARC_E_ARG, "arc_at2_open: no model folder and no blobs");
+  if (!dir && (eff & (ARC_AT2_ASR | ARC_AT2_HINDI)))
+    FAIL_NULL(ARC_E_UNSUPPORTED, "arc_at2_open: ASR and Hindi need a model folder (their ONNX graphs cannot be loaded from blobs); "
+                                 "from blobs, load ARC_AT2_TAGS | ARC_AT2_LINKER");
+  arc_at2* m = arc_calloc(sizeof *m);
+  if (!m) {
+    tag_err(ARC_E_NOMEM);
     return NULL;
   }
+  m->threads = c->threads > 0 ? c->threads : 4;
+  m->dir = dir ? arc_strdup(dir) : NULL;
+  m->components = comp;
+  m->precision = c->precision;
+  m->load = c->load;
+  m->hindi_beam = c->hindi_beam;
+  m->hindi_int8 = -1;
+  if (c->lookahead) snprintf(m->lookahead, sizeof m->lookahead, "%s", c->lookahead);
+  if (read_manifest(m, dir)) goto fail;
+  m->pool = arc_pool_create(m->threads);
+  char p[1200];
+  if (eff & ARC_AT2_TAGS) {
+    snprintf(p, sizeof p, "%s/tags", dir ? dir : "");
+    if (!(m->tags = arc_at2_tags_load(p))) {
+      tag_err(ARC_E_MODEL);
+      goto fail;
+    }
+  }
+  if (eff & ARC_AT2_LINKER) {
+    snprintf(p, sizeof p, "%s/tags", dir ? dir : "");
+    if (!(m->linker = arc_at2_linker_load(p))) {
+      tag_err(ARC_E_MODEL);
+      goto fail;
+    }
+  }
+  /* heads: what is reported (the config's list) and what is computed (that plus what the linker / Hindi read) */
+  if (m->tags && c->n_heads > 0) {
+    int nh = arc_at2_tags_n_heads(m->tags);
+    m->out_on = arc_calloc((size_t)nh + 1);
+    unsigned char* run = arc_calloc((size_t)nh + 1);
+    for (int i = 0; i < c->n_heads; ++i) {
+      int h = c->heads[i] ? arc_at2_tags_head_index(m->tags, c->heads[i]) : -1;
+      if (h < 0) {
+        char known[700] = "";
+        for (int k = 0; k < nh && strlen(known) < sizeof known - 40; ++k)
+          snprintf(known + strlen(known), sizeof known - strlen(known), "%s%s", k ? " " : "", arc_at2_tags_head(m->tags, k)->name);
+        arc_free(run);
+        arc_seterr_code(ARC_E_ARG, "arc_at2_config.heads: no head \"%.60s\" in this model (heads: %s)", c->heads[i] ? c->heads[i] : "(null)", known);
+        goto fail;
+      }
+      m->out_on[h] = run[h] = 1;
+    }
+    int he = arc_at2_tags_head_index(m->tags, "ent"), hn = arc_at2_tags_head_index(m->tags, "num");
+    if (m->linker && he >= 0) run[he] = 1;
+    if ((eff & ARC_AT2_HINDI) && c->hindi_num_placeholders != 0 && hn >= 0) run[hn] = 1;
+    arc_at2_tags_enable(m->tags, run);
+    arc_free(run);
+  }
+#ifdef AT2_HAVE_ASR
+  if (comp & ARC_AT2_ASR) {
+    if (!at2_asr(m)) {
+      tag_err(ARC_E_MODEL);
+      goto fail;
+    }
+  }
+#else
+  if (comp & ARC_AT2_ASR) {
+    arc_seterr_code(ARC_E_UNSUPPORTED, "ARC_AT2_ASR: this libarc was built without ONNX Runtime (build with make ARC_ORT=/path/to/onnxruntime, "
+                                       "or use a prebuilt release), so it can only tag text");
+    goto fail;
+  }
+#endif
+  if (eff & ARC_AT2_HINDI) {
+    arc_at2_hindi_config hc;
+    arc_at2_hindi_config_default(&hc);
+    hc.threads = m->threads;
+    hc.int8 = hindi_pick_int8(dir, m->precision);
+    if (c->hindi_beam > 0) hc.beam = c->hindi_beam;
+    if (c->hindi_num_placeholders >= 0) hc.num_placeholders = c->hindi_num_placeholders;
+    if (arc_at2_set_hindi(m, 1, &hc, NULL, 0)) goto fail;
+  }
   return m;
+fail:
+  {
+    char keep[1024];
+    int code = arc_geterr_code();
+    snprintf(keep, sizeof keep, "%s", arc_last_error());
+    arc_at2_destroy(m);
+    arc_seterr_code(code ? code : ARC_E_OTHER, "%s", keep);
+  }
+  return NULL;
+}
+
+arc_at2* arc_at2_open(const char* dir, const arc_at2_config* c, char* err, size_t err_len) {
+  arc_clearerr();
+  if (err && err_len) err[0] = 0;
+  arc_at2_config d;
+  if (!c) {
+    arc_at2_config_default(&d);
+    c = &d;
+  }
+  /* blobs and the load mode apply to the files libarc reads itself, during this call on this thread */
+  arc_vfs_set(dir ? dir : "", (const arc_vfs_entry*)c->blobs, c->n_blobs, c->load == ARC_AT2_LOAD_READ);
+  arc_at2* m = open_impl(dir, c);
+  arc_vfs_clear();
+  if (!m && err && err_len) snprintf(err, err_len, "%s", arc_last_error());
+  return m;
+}
+
+arc_at2* arc_at2_create(const char* dir, int threads, char* err, size_t err_len) {
+  arc_at2_config c;
+  arc_at2_config_default(&c);
+  c.threads = threads > 0 ? threads : 4;
+  return arc_at2_open(dir, &c, err, err_len);
 }
 
 void arc_at2_destroy(arc_at2* m) {
@@ -116,14 +387,73 @@ void arc_at2_destroy(arc_at2* m) {
   arc_at2_linker_free(m->linker);
   arc_at2_tags_free(m->tags);
   arc_pool_destroy(m->pool);
+  arc_free(m->out_on);
+  arc_free(m->model_name);
+  arc_free(m->model_version);
+  arc_free(m->min_libarc);
   arc_free(m->dir);
   arc_free(m);
 }
 
+int arc_at2_model_info(const arc_at2* m, arc_at2_info* out) {
+  arc_clearerr();
+  if (!m || !out) FAIL_INT(ARC_E_ARG, "arc_at2_model_info: NULL argument");
+  memset(out, 0, sizeof *out);
+  out->dir = m->dir;
+  out->name = m->model_name;
+  out->model_version = m->model_version[0] ? m->model_version : "unknown";
+  out->min_libarc = m->min_libarc;
+  out->libarc_version = ARC_VERSION;
+  int comp = 0;
+  if (m->asr) comp |= ARC_AT2_ASR;
+  if (m->tags) comp |= ARC_AT2_TAGS;
+  if (m->linker) comp |= ARC_AT2_LINKER;
+  if (m->hindi) comp |= ARC_AT2_HINDI;
+  out->components = comp;
+  out->asr_on_first_use = !m->components && !m->asr && !m->asr_tried;
+  out->lookahead = m->lookahead[0] ? m->lookahead : "default";
+  out->hindi_int8 = m->hindi ? m->hindi_int8 : -1;
+  out->load = m->load;
+  out->threads = m->threads;
+  int nh = m->tags ? arc_at2_tags_n_heads(m->tags) : 0, on = 0;
+  for (int h = 0; h < nh; ++h) on += !m->out_on || m->out_on[h];
+  out->n_heads = nh;
+  out->n_heads_on = on;
+  out->backend = arc_nft2_backend();
+  return 0;
+}
+
+int arc_at2_n_heads(const arc_at2* m) { return m && m->tags ? arc_at2_tags_n_heads(m->tags) : 0; }
+
+int arc_at2_head_desc(const arc_at2* m, int i, arc_at2_head_info* out) {
+  arc_clearerr();
+  if (!m || !out) FAIL_INT(ARC_E_ARG, "arc_at2_head_desc: NULL argument");
+  if (!m->tags) FAIL_INT(ARC_E_STATE, "arc_at2_head_desc: the tag layer is not loaded");
+  const arc_at2_head* hd = arc_at2_tags_head(m->tags, i);
+  if (!hd) FAIL_INT(ARC_E_ARG, "arc_at2_head_desc: head %d of %d", i, arc_at2_tags_n_heads(m->tags));
+  out->name = hd->name;
+  out->kind = hd->kind_name;
+  out->n = hd->n;
+  out->labels = hd->labels;
+  out->enabled = !m->out_on || m->out_on[i];
+  out->computed = arc_at2_tags_enabled(m->tags, i);
+  return 0;
+}
+
 int arc_at2_set_names(arc_at2* m, const arc_name_entry* names, int n) {
-  if (!m) return -1;
+  arc_clearerr();
+  if (!m) FAIL_INT(ARC_E_ARG, "arc_at2_set_names: NULL model");
+  if (n < 0 || (n > 0 && !names)) FAIL_INT(ARC_E_ARG, "arc_at2_set_names: names NULL or n %d < 0", n);
+  for (int i = 0; i < n; ++i)
+    if (!names[i].name || !names[i].name[0]) FAIL_INT(ARC_E_ARG, "arc_at2_set_names: entry %d has no name", i);
+  if (n > 0 && !m->linker) FAIL_INT(ARC_E_STATE, "arc_at2_set_names: the names linker is not loaded (ARC_AT2_LINKER in arc_at2_config.components)");
+  arc_at2_list* x = n > 0 ? arc_at2_list_new(m->linker, m->pool, names, n) : NULL;
+  if (n > 0 && !x) {
+    tag_err(ARC_E_NOMEM);
+    return -1;   /* the old list stays */
+  }
   arc_at2_list_free(m->list);
-  m->list = n > 0 ? arc_at2_list_new(m->linker, m->pool, names, n) : NULL;
+  m->list = x;
   return 0;
 }
 
@@ -232,9 +562,30 @@ static char* hindi_final(arc_at2* m, const float* H, int T, const char** words, 
 }
 
 /* hindi_beam: -1 no Hindi, 0 the engine's config (when arc_at2_set_hindi is on), > 0 that beam width */
+/* ASR only (no tag layer loaded): the words and their times */
+static arc_result* words_only(const wtime* ws, int nw, const char* text, float t0, float t1, double tw0) {
+  arc_result_build* R = arc_result_new(1);
+  arc_utt_build* u = &R->u[0];
+  u->start = t0;
+  u->end = t1;
+  u->text = arc_strdup(text);
+  u->n_words = nw;
+  u->words = arc_malloc(sizeof(char*) * (size_t)(nw + 1));
+  for (int i = 0; i < nw; ++i) u->words[i] = arc_strdup(ws[i].text);
+  u->n_aw = nw;
+  u->aw = arc_calloc(sizeof(arc_wordb) * (size_t)(nw + 1));
+  for (int i = 0; i < nw; ++i)
+    u->aw[i] = (arc_wordb){.w = arc_strdup(ws[i].text), .start = ws[i].start, .end = ws[i].end, .tag = -1};
+  u->spans = arc_calloc(sizeof(arc_span));
+  return arc_result_finish(R, t1 - t0, (float)(arc_time_ms() - tw0));
+}
+
+static int head_out(const arc_at2* m, int h) { return h >= 0 && (!m->out_on || m->out_on[h]); }
+
 static arc_result* run_ex(arc_at2* m, const float* H, int T, const wtime* ws, int nw, const char* text, float t0, float t1,
                           const arc_options* o, int hindi_beam) {
   double tw0 = arc_time_ms();
+  if (!m->tags) return words_only(ws, nw, text, t0, t1, tw0);
   int want_names = o ? o->names || !o->trunk : 1;   /* NULL options: names when a list is set */
   int want_events = o ? o->events : 1;
   arc_at2_tags* tg = m->tags;
@@ -245,6 +596,7 @@ static arc_result* run_ex(arc_at2* m, const float* H, int T, const wtime* ws, in
   arc_at2_tag_out to;
   if (arc_at2_tags_run(tg, m->pool, H, T, T, pc, pw, L, 0, &to)) {
     arc_free(words), arc_free(pc), arc_free(pw);
+    tag_err(ARC_E_RUNTIME);
     return NULL;
   }
   arc_at2_decoded d;
@@ -271,7 +623,7 @@ static arc_result* run_ex(arc_at2* m, const float* H, int T, const wtime* ws, in
   u->spans = arc_calloc(sizeof(arc_span) * (size_t)(ns + 1));
   for (size_t k = 0; k < sizeof SPAN_HEADS / sizeof *SPAN_HEADS; ++k) {
     int h = arc_at2_tags_head_index(tg, SPAN_HEADS[k]);
-    if (h < 0) continue;
+    if (h < 0 || !head_out(m, h)) continue;
     const arc_at2_head* hd = arc_at2_tags_head(tg, h);
     for (int i = 0; i < d.n_spans; ++i) {
       const arc_at2_span* s = &d.spans[i];
@@ -287,11 +639,11 @@ static arc_result* run_ex(arc_at2* m, const float* H, int T, const wtime* ws, in
   }
   /* utterance labels: intent (intent2), act (none = no label) */
   int hi = arc_at2_tags_head_index(tg, "intent2"), ha = arc_at2_tags_head_index(tg, "act");
-  if (hi >= 0 && d.label[hi] >= 0) {
+  if (head_out(m, hi) && d.label[hi] >= 0) {
     u->intent = arc_at2_tags_head(tg, hi)->labels[d.label[hi]];
     u->intent_p = d.p[hi][d.label[hi]];
   }
-  if (ha >= 0 && d.label[ha] >= 0 && strcmp(arc_at2_tags_head(tg, ha)->labels[d.label[ha]], "<none>")) {
+  if (head_out(m, ha) && d.label[ha] >= 0 && strcmp(arc_at2_tags_head(tg, ha)->labels[d.label[ha]], "<none>")) {
     u->act = arc_at2_tags_head(tg, ha)->labels[d.label[ha]];
     u->act_p = d.p[ha][d.label[ha]];
   }
@@ -300,7 +652,7 @@ static arc_result* run_ex(arc_at2* m, const float* H, int T, const wtime* ws, in
   arc_head* heads = arc_arena_alloc(A, sizeof(arc_head) * (size_t)(nh + 1));
   int k = 0;
   for (int h = 0; h < nh; ++h) {
-    if (!d.p[h]) continue;
+    if (!d.p[h] || !head_out(m, h)) continue;
     const arc_at2_head* hd = arc_at2_tags_head(tg, h);
     arc_head* x = &heads[k++];
     x->head = arc_arena_strdup(A, hd->name);
@@ -337,7 +689,7 @@ static arc_result* run_ex(arc_at2* m, const float* H, int T, const wtime* ws, in
     for (int i = 0; i < d.n_spans; ++i) {
       const arc_at2_span* s = &d.spans[i];
       const arc_at2_head* hd = arc_at2_tags_head(tg, s->head);
-      if (hd->kind != ARC_AT2_FRAME || !strcmp(hd->labels[s->label], "<none>")) continue;
+      if (hd->kind != ARC_AT2_FRAME || !head_out(m, s->head) || !strcmp(hd->labels[s->label], "<none>")) continue;
       arc_result_add_event(R, arc_arena_strdup(A, hd->labels[s->label]), t0 + s->w0 * 0.08f, t0 + s->w1 * 0.08f, s->p);
     }
   /* names: linkable entity spans (<= 8 words) against the list */
@@ -431,7 +783,11 @@ static arc_result* run(arc_at2* m, const float* H, int T, const wtime* ws, int n
 }
 
 arc_result* arc_at2_tag_words(arc_at2* m, const float* H, int T, const arc_ext_word* w, int n, const arc_options* o) {
-  if (!m) return NULL;
+  arc_clearerr();
+  if (!m) FAIL_NULL(ARC_E_ARG, "arc_at2_tag_words: NULL model");
+  if (n < 0 || (n > 0 && !w) || (H && T < 0)) FAIL_NULL(ARC_E_ARG, "arc_at2_tag_words: words NULL / n %d / T %d", n, T);
+  if (!m->tags) FAIL_NULL(ARC_E_STATE, "arc_at2_tag_words: the tag layer is not loaded (ARC_AT2_TAGS in arc_at2_config.components)");
+  if (m->n_streams) FAIL_NULL(ARC_E_STATE, "arc_at2_tag_words: a stream is open on this model (one call at a time per arc_at2)");
   wtime* ws = arc_malloc(sizeof(wtime) * (size_t)(n + 1));
   size_t len = 1;
   for (int i = 0; i < n; ++i) ws[i] = (wtime){w[i].text ? w[i].text : "", w[i].start, w[i].end}, len += strlen(ws[i].text) + 1;
@@ -450,6 +806,9 @@ arc_result* arc_at2_tag_words(arc_at2* m, const float* H, int T, const arc_ext_w
 }
 
 arc_result* arc_at2_tag_text(arc_at2* m, const char* text, const arc_options* o) {
+  arc_clearerr();
+  if (!m) FAIL_NULL(ARC_E_ARG, "arc_at2_tag_text: NULL model");
+  if (!m->tags) FAIL_NULL(ARC_E_STATE, "arc_at2_tag_text: the tag layer is not loaded (ARC_AT2_TAGS in arc_at2_config.components)");
   char** w = NULL;
   int n = arc_split_words(text ? text : "", &w);
   arc_ext_word* ew = arc_malloc(sizeof(arc_ext_word) * (size_t)(n + 1));
@@ -461,22 +820,33 @@ arc_result* arc_at2_tag_text(arc_at2* m, const char* text, const arc_options* o)
 }
 
 arc_result* arc_at2_transcribe(arc_at2* m, const float* pcm, size_t n, const arc_options* o) {
-  if (!m) return NULL;
+  arc_clearerr();
+  if (!m) FAIL_NULL(ARC_E_ARG, "arc_at2_transcribe: NULL model");
+  if (!pcm && n) FAIL_NULL(ARC_E_ARG, "arc_at2_transcribe: pcm NULL with n %zu", n);
+  if (m->n_streams) FAIL_NULL(ARC_E_STATE, "arc_at2_transcribe: a stream is open on this model (one call at a time per arc_at2)");
+  if (m->components && !(m->components & ARC_AT2_ASR))
+    FAIL_NULL(ARC_E_STATE, "arc_at2_transcribe: the ASR is not loaded (ARC_AT2_ASR in arc_at2_config.components)");
 #ifdef AT2_HAVE_ASR
-  if (!m->asr && !m->asr_tried) {
-    char p[1200], err[512] = "";
-    snprintf(p, sizeof p, "%s/asr", m->dir);
-    m->asr_tried = 1;
-    m->asr = arc_at2_asr_create(p, m->lookahead[0] ? m->lookahead : NULL, m->threads, err, sizeof err);
-    if (!m->asr) arc_seterr("%s", err);
+  if (!at2_asr(m)) {
+    tag_err(ARC_E_MODEL);
+    return NULL;
   }
-  if (!m->asr) return NULL;
   arc_at2_hyp* h = arc_at2_asr_run((arc_at2_asr*)m->asr, pcm, n);
-  if (!h) return NULL;
+  if (!h) {
+    tag_err(ARC_E_RUNTIME);
+    return NULL;
+  }
   arc_ext_word* ew = arc_malloc(sizeof(arc_ext_word) * (size_t)(h->n_words + 1));
   for (int i = 0; i < h->n_words; ++i) ew[i] = (arc_ext_word){h->words[i].text, h->words[i].start, h->words[i].end};
   /* the tag layer sees the frames covering the clip (the offline length), not the tail padding */
-  arc_result* r = arc_at2_tag_words(m, h->H, h->T_audio < h->T ? h->T_audio : h->T, ew, h->n_words, o);
+  arc_result* r;
+  if (m->tags) r = arc_at2_tag_words(m, h->H, h->T_audio < h->T ? h->T_audio : h->T, ew, h->n_words, o);
+  else {
+    wtime* ws = arc_malloc(sizeof(wtime) * (size_t)(h->n_words + 1));
+    for (int i = 0; i < h->n_words; ++i) ws[i] = (wtime){h->words[i].text, h->words[i].start, h->words[i].end};
+    r = words_only(ws, h->n_words, h->text ? h->text : "", 0.0f, (float)n / 16000.0f, arc_time_ms());
+    arc_free(ws);
+  }
   if (r) ((arc_result*)r)->audio_s = (float)n / 16000.0f;
   arc_free(ew);
   arc_at2_hyp_free(h);
@@ -485,8 +855,8 @@ arc_result* arc_at2_transcribe(arc_at2* m, const float* pcm, size_t n, const arc
   (void)pcm;
   (void)n;
   (void)o;
-  arc_seterr("this libarc has no Arc Transcriber v2 ASR (build the at2-c ASR part with make ARC_ORT=...)");
-  return NULL;
+  FAIL_NULL(ARC_E_UNSUPPORTED, "arc_at2_transcribe: this libarc was built without ONNX Runtime, so it has no v2 ASR (build with "
+                               "make ARC_ORT=/path/to/onnxruntime, or use a prebuilt release); arc_at2_tag_text works without it");
 #endif
 }
 
@@ -501,13 +871,23 @@ int arc_utt_heads(const arc_result* r, int i, const arc_head** heads) {
 /* ------------------------------------------------------------------ live streaming (arc_at2_stream_*) */
 #ifdef AT2_HAVE_ASR
 static arc_at2_asr* at2_asr(arc_at2* m) {
+  if (!m->asr && !m->dir) {
+    arc_seterr_code(ARC_E_UNSUPPORTED, "the v2 ASR needs a model folder (loaded from blobs: text tagging only)");
+    return NULL;
+  }
+  if (!m->asr && !strcmp(arc_nft2_backend(), "none")) {
+    arc_seterr_code(ARC_E_UNSUPPORTED, "the v2 ASR needs ONNX Runtime and this libarc was built without it (build with "
+                                       "make ARC_ORT=/path/to/onnxruntime, or use a prebuilt release); arc_at2_tag_text works without it");
+    return NULL;
+  }
   if (!m->asr && !m->asr_tried) {
     char p[1200], err[512] = "";
     snprintf(p, sizeof p, "%s/asr", m->dir);
     m->asr_tried = 1;
     m->asr = arc_at2_asr_create(p, m->lookahead[0] ? m->lookahead : NULL, m->threads, err, sizeof err);
-    if (!m->asr) arc_seterr("%s", err);
-  }
+    if (!m->asr) arc_seterr_code(ARC_E_MODEL, "ASR (%s): %s", p, err);
+  } else if (!m->asr)
+    arc_seterr_code(ARC_E_MODEL, "the v2 ASR failed to load earlier (see the first error; arc_at2_set_lookahead retries)");
   return (arc_at2_asr*)m->asr;
 }
 #endif
@@ -797,10 +1177,16 @@ static void after_push(arc_at2_stream* s) {
 #endif
 
 arc_at2_stream* arc_at2_stream_open(arc_at2* m, const arc_at2_stream_config* c) {
+  arc_clearerr();
 #ifdef AT2_HAVE_ASR
-  if (!m) return NULL;
-  const char* la = c && c->lookahead && *c->lookahead ? c->lookahead : "70,6";
-  if (strcmp(m->lookahead, la)) arc_at2_set_lookahead(m, la);
+  if (!m) FAIL_NULL(ARC_E_ARG, "arc_at2_stream_open: NULL model");
+  if (m->n_streams) FAIL_NULL(ARC_E_STATE, "arc_at2_stream_open: this model already has an open stream (one stream per arc_at2: open another arc_at2 for a second one)");
+  if (m->components && !(m->components & ARC_AT2_ASR))
+    FAIL_NULL(ARC_E_STATE, "arc_at2_stream_open: the ASR is not loaded (ARC_AT2_ASR in arc_at2_config.components)");
+  if (c && c->hindi != ARC_AT2_HINDI_OFF && !m->hindi)
+    FAIL_NULL(ARC_E_STATE, "arc_at2_stream_open: hindi requested but the Hindi head is not loaded (ARC_AT2_HINDI or arc_at2_set_hindi)");
+  const char* la = c && c->lookahead && *c->lookahead ? c->lookahead : m->lookahead[0] ? m->lookahead : "70,6";
+  if (strcmp(m->lookahead, la) && arc_at2_set_lookahead(m, la)) return NULL;
   arc_at2_asr* a = at2_asr(m);
   if (!a) return NULL;
   arc_at2_stream* s = arc_calloc(sizeof *s);
@@ -814,47 +1200,63 @@ arc_at2_stream* arc_at2_stream_open(arc_at2* m, const arc_at2_stream_config* c) 
   s->m = m;
   if (!(s->as = arc_at2_asr_stream_open(a))) {
     arc_free(s);
+    tag_err(ARC_E_RUNTIME);
     return NULL;
   }
+  m->n_streams++;
   return s;
 #else
   (void)m;
   (void)c;
-  arc_seterr("this libarc has no Arc Transcriber v2 ASR (build with make ARC_ORT=...)");
-  return NULL;
+  FAIL_NULL(ARC_E_UNSUPPORTED, "arc_at2_stream_open: this libarc was built without ONNX Runtime, so it has no v2 ASR (build with "
+                               "make ARC_ORT=/path/to/onnxruntime, or use a prebuilt release)");
 #endif
 }
 
+#define STREAM_CHECK(s, what)                                                                       \
+  do {                                                                                              \
+    if (!(s)) FAIL_INT(ARC_E_ARG, what ": NULL stream");                                           \
+    if ((s)->finished) FAIL_INT(ARC_E_STATE, what ": the stream is finished (arc_at2_stream_finish was called)"); \
+  } while (0)
+
 int arc_at2_stream_push(arc_at2_stream* s, const float* pcm, size_t n) {
+  arc_clearerr();
 #ifdef AT2_HAVE_ASR
-  if (!s || s->finished) return -1;
+  STREAM_CHECK(s, "arc_at2_stream_push");
+  if (!pcm && n) FAIL_INT(ARC_E_ARG, "arc_at2_stream_push: pcm NULL with n %zu", n);
   double t = arc_time_ms();
   int rc = arc_at2_asr_stream_push(s->as, pcm, n);
+  if (rc) tag_err(ARC_E_RUNTIME);
   if (!rc) after_push(s);
   s->compute_ms += arc_time_ms() - t;
   return rc;
 #else
-  return -1;
+  (void)s;
+  FAIL_INT(ARC_E_UNSUPPORTED, "arc_at2_stream_*: this libarc was built without ONNX Runtime");
 #endif
 }
 
 int arc_at2_stream_end_turn(arc_at2_stream* s) {
+  arc_clearerr();
 #ifdef AT2_HAVE_ASR
-  if (!s || s->finished) return -1;
+  STREAM_CHECK(s, "arc_at2_stream_end_turn");
   double t = arc_time_ms();
   finalize(s);
   s->compute_ms += arc_time_ms() - t;
   return 0;
 #else
-  return -1;
+  (void)s;
+  FAIL_INT(ARC_E_UNSUPPORTED, "arc_at2_stream_*: this libarc was built without ONNX Runtime");
 #endif
 }
 
 int arc_at2_stream_finish(arc_at2_stream* s) {
+  arc_clearerr();
 #ifdef AT2_HAVE_ASR
-  if (!s || s->finished) return -1;
+  STREAM_CHECK(s, "arc_at2_stream_finish");
   double t = arc_time_ms();
   int rc = arc_at2_asr_stream_finish(s->as);
+  if (rc) tag_err(ARC_E_RUNTIME);
   s->finished = 1;
   if (!rc) {
     int n_tok = arc_at2_asr_stream_tokens(s->as);
@@ -870,7 +1272,8 @@ int arc_at2_stream_finish(arc_at2_stream* s) {
   s->compute_ms += arc_time_ms() - t;
   return rc;
 #else
-  return -1;
+  (void)s;
+  FAIL_INT(ARC_E_UNSUPPORTED, "arc_at2_stream_*: this libarc was built without ONNX Runtime");
 #endif
 }
 
@@ -878,6 +1281,7 @@ void arc_at2_stream_close(arc_at2_stream* s) {
   if (!s) return;
 #ifdef AT2_HAVE_ASR
   arc_at2_asr_stream_close(s->as);
+  if (s->m && s->m->n_streams > 0) s->m->n_streams--;
 #endif
   la_reset(s);
   stab_reset(s);

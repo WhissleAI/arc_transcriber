@@ -30,7 +30,7 @@ extern "C" {
  * counts); new functions alone do not change it. A binding generated from this header should compare it with
  * arc_abi_version() of the library it loads. ARC_VERSION is for people (logs). */
 #define ARC_ABI_VERSION 2
-#define ARC_VERSION "1.5.0"
+#define ARC_VERSION "1.6.0"
 int arc_abi_version(void);
 const char* arc_version(void);
 
@@ -329,6 +329,27 @@ const char* arc_utt_speaker(const arc_result* r, int i);
 int arc_set_diarization(arc_engine* e, const char* mode);
 const char* arc_last_error(void);
 
+/* Errors. A call that can fail returns 0 / -1 (int) or NULL (pointer); on failure arc_last_error() gives a message and
+ * arc_last_error_code() its category. Both are thread-local: read them on the thread that made the call, right after
+ * it (the next call on that thread may overwrite them; the arc_at2_* calls clear them on entry). Create / open calls
+ * also copy the message into their err buffer. The arc_at2_* calls always set a category; the older calls give
+ * ARC_E_OTHER for any failure. */
+enum {
+  ARC_OK = 0,
+  ARC_E_ARG = 1,          /* a bad argument (NULL handle, unknown head, out-of-range value) */
+  ARC_E_MODEL = 2,        /* a model file missing, unreadable or malformed */
+  ARC_E_VERSION = 3,      /* the model bundle needs a newer libarc (MANIFEST.json min_libarc) */
+  ARC_E_UNSUPPORTED = 4,  /* not built in (no ONNX Runtime) or not possible this way (ASR from blobs) */
+  ARC_E_STATE = 5,        /* not now: a component not loaded, a stream already open or finished */
+  ARC_E_NOMEM = 6,
+  ARC_E_RUNTIME = 7,      /* inference failed (an ONNX Runtime error, ...) */
+  ARC_E_OTHER = 8
+};
+int arc_last_error_code(void);
+const char* arc_error_name(int code);   /* a short English name for a code */
+/* Compares two "MAJOR.MINOR.PATCH" versions: -1, 0, 1 (suffixes such as "-rc1" are ignored). */
+int arc_version_compare(const char* a, const char* b);
+
 /* ================================================================ load options, streaming
  *
  * arc_create_ex(dir, threads, ARC_NO_DECODER, ...) loads Arc's encoder, trunk and heads without the transcript
@@ -604,6 +625,19 @@ const arc_nft2_event* arc_nft2_stream_events(arc_nft2_stream* s, int* n);
  * arc_word.tag, utterance labels (intent, act, emotion, ...), frame events, and names linked to the list (arc_name).
  * The v1 / NFT2 API is unchanged: pick the constructor with arc_model_kind(dir).
  *
+ * Loading: arc_at2_open(dir, &config, ...) picks the components (ASR, tags, names linker, Hindi), the tag heads, the
+ * precision, threads, lookahead, mmap or in-memory load, or loads the C parts from memory buffers (see "Load config"
+ * below). arc_at2_create(dir, threads, ...) = arc_at2_open with arc_at2_config_default and those threads.
+ *
+ * Thread safety. An arc_at2 is not thread-safe: make one call at a time on it (transcribe, tag_text, tag_words,
+ * set_names, set_hindi, set_lookahead, streams), and at most one arc_at2_stream open on it at a time (a second
+ * arc_at2_stream_open fails with ARC_E_STATE, and so do the one-shot calls while a stream is open). For concurrency,
+ * open one arc_at2 per thread (or per live stream) — mmapped weights are shared between them by the OS — or serialise
+ * calls with your own lock. Distinct arc_at2 handles never share mutable state. Results (arc_result) are independent
+ * of the handle once returned and may be read and freed from any thread. Stream callbacks run on the thread that
+ * called push / end_turn / finish, inside that call; do not call into the same handle or stream from a callback.
+ * Errors: arc_last_error() / arc_last_error_code() on the calling thread (above).
+ *
  *   arc_at2* m = arc_at2_create("arc-transcriber-v2", 4, err, sizeof err);
  *   arc_at2_set_names(m, kb, n);
  *   arc_result* r = arc_at2_transcribe(m, pcm, n, NULL);      // needs asr/ (make ARC_ORT=...)
@@ -767,6 +801,104 @@ int arc_at2_stream_finish(arc_at2_stream* s);     /* end of audio: tail pad, las
 void arc_at2_stream_close(arc_at2_stream* s);
 /* wall seconds spent inside push / end_turn / finish so far, and audio seconds pushed (real-time factor = ratio) */
 void arc_at2_stream_stats(const arc_at2_stream* s, double* compute_s, double* audio_s);
+
+/* ---------------------------------------------------------------------------------------------------------------
+ * Load config (arc_at2_open). Initialise with arc_at2_config_default, then change what you need:
+ *
+ *   arc_at2_config c; arc_at2_config_default(&c);
+ *   c.components = ARC_AT2_ASR | ARC_AT2_TAGS;          // transcript + tags, no names linker, no Hindi
+ *   const char* heads[] = {"ent", "intent2"}; c.heads = heads; c.n_heads = 2;   // only these heads are computed
+ *   arc_at2* m = arc_at2_open("arc-transcriber-v2", &c, err, sizeof err);
+ *
+ * components: ARC_AT2_* bits; ARC_AT2_COMPONENTS_DEFAULT (0) = tags + linker, and the ASR opened on first use when the
+ * folder has asr/ and libarc has ONNX Runtime (arc_at2_create's behaviour). A component you name is loaded now, and a
+ * failure to load it fails arc_at2_open (ARC_AT2_ASR without ONNX Runtime: ARC_E_UNSUPPORTED). ARC_AT2_LINKER and
+ * ARC_AT2_HINDI need ARC_AT2_TAGS. ASR alone gives words, times and text with no tags. A call that needs a component
+ * left out fails with ARC_E_STATE.
+ *
+ * heads / n_heads: the tag heads to report and compute (names as arc_at2_head_desc gives them: "ent", "num",
+ * "intent2", "emo", "events", ...); NULL / 0 = all. A head left out is not computed (its projection is skipped) and is
+ * absent from arc_utt_heads, arc_utt.tags, arc_utt.intent / act and the events. The trunk itself always runs. The names
+ * linker reads "ent" and the Hindi number placeholders read "num": those are computed when needed but reported only if
+ * listed. An unknown name fails with ARC_E_ARG and lists the model's heads.
+ *
+ * precision: where a component ships both an 8-bit and a float file, which one to load (the other is used when only
+ * one exists): today that is the Hindi step graph (hindi_step.onnx / hindi_step.int8.onnx). AUTO = float when present.
+ * The int8 bundle's ASR encoder and tag weights are 8-bit as shipped; arc_at2_model_info says what was loaded.
+ *
+ * load: ARC_AT2_LOAD_MMAP (default) maps libarc's weight files (tags/, linker): pages load on first touch and are shared
+ * between handles and processes; ARC_AT2_LOAD_READ reads them into private memory at open (no file stays mapped; slower
+ * open, steady latency afterwards). ONNX Runtime loads the ASR and Hindi graphs its own way in both modes.
+ *
+ * blobs / n_blobs: files served from memory instead of the folder, by path relative to it ("MANIFEST.json",
+ * "tags/tags.json", "tags/tags.safetensors", "tags/tokenizer.model", "tags/linker.safetensors"). Weights are used in
+ * place (zero copy): the buffers must stay valid and unchanged until arc_at2_destroy. dir may be NULL when every file
+ * needed is a blob; files not in the table are read from dir. ASR and Hindi cannot load from blobs (ARC_E_UNSUPPORTED).
+ *
+ * Versions: when the folder (or a blob) has MANIFEST.json, its "min_libarc" is checked against ARC_VERSION at open: an
+ * older libarc fails with ARC_E_VERSION and says which version it needs. A bundle without a manifest, or without the
+ * field, loads as before (model_version "unknown").
+ * --------------------------------------------------------------------------------------------------------------- */
+#define ARC_AT2_ASR 1      /* asr/: the streaming RNNT (ONNX Runtime): arc_at2_transcribe, arc_at2_stream_* */
+#define ARC_AT2_TAGS 2     /* tags/: the tag layer (libarc C): every head, arc_at2_tag_text / _tag_words */
+#define ARC_AT2_LINKER 4   /* tags/linker.safetensors: names linked to arc_at2_set_names' list */
+#define ARC_AT2_HINDI 8    /* hindi/: the Hindi line (ONNX Runtime), arc_utt_hindi */
+#define ARC_AT2_COMPONENTS_DEFAULT 0
+enum { ARC_AT2_PRECISION_AUTO = 0, ARC_AT2_PRECISION_INT8 = 1, ARC_AT2_PRECISION_FP32 = 2 };
+enum { ARC_AT2_LOAD_MMAP = 0, ARC_AT2_LOAD_READ = 1 };
+typedef struct {
+  const char* path;     /* relative to the model folder, '/' separated: "tags/tags.safetensors" */
+  const void* data;
+  size_t size;
+} arc_at2_blob;
+typedef struct {
+  int components;              /* ARC_AT2_* bits, or ARC_AT2_COMPONENTS_DEFAULT */
+  const char* const* heads;    /* tag heads to compute and report; NULL / 0 = all */
+  int n_heads;
+  int precision;               /* ARC_AT2_PRECISION_* */
+  int threads;                 /* libarc's pool and ONNX Runtime intra-op threads; 0 = 4 */
+  const char* lookahead;       /* ASR: "70,1" (160 ms chunks) or "70,6" (560 ms); NULL = asr/config.json's default
+                                * (streams default to "70,6" when neither this nor the stream config names one) */
+  int hindi_beam;              /* Hindi beam width; 0 = 4; 1 = greedy */
+  int hindi_num_placeholders;  /* spoken numbers kept exact through Hindi (markers); -1 = default (on), 0 off, 1 on */
+  int load;                    /* ARC_AT2_LOAD_* */
+  const arc_at2_blob* blobs;   /* files from memory (above); NULL / 0 = none */
+  int n_blobs;
+} arc_at2_config;
+void arc_at2_config_default(arc_at2_config* c);
+/* NULL c = defaults. NULL + message (err, arc_last_error) + arc_last_error_code on failure. */
+arc_at2* arc_at2_open(const char* dir, const arc_at2_config* c, char* err, size_t err_len);
+
+/* What an arc_at2 has loaded. Strings live as long as the handle. 0 / -1. */
+typedef struct {
+  const char* dir;             /* the folder, NULL when opened from blobs only */
+  const char* name;            /* MANIFEST.json "name", "" when absent */
+  const char* model_version;   /* MANIFEST.json "model_version", "unknown" when absent */
+  const char* min_libarc;      /* MANIFEST.json "min_libarc", "" when absent */
+  const char* libarc_version;  /* ARC_VERSION of this library */
+  int components;              /* ARC_AT2_* loaded now */
+  int asr_on_first_use;        /* 1: default components and the ASR not opened yet (it opens at the first audio call) */
+  const char* lookahead;       /* the ASR lookahead set ("default" = asr/config.json's) */
+  int hindi_int8;              /* 1 / 0: the Hindi step graph loaded is 8-bit / float; -1 no Hindi */
+  int load;                    /* ARC_AT2_LOAD_* */
+  int threads;
+  int n_heads;                 /* tag heads in the model */
+  int n_heads_on;              /* reported (arc_at2_config.heads) */
+  const char* backend;         /* "onnxruntime 1.23.2", or "none" (text tagging only) */
+} arc_at2_info;
+int arc_at2_model_info(const arc_at2* m, arc_at2_info* out);
+
+/* The model's tag heads (all of them, whether enabled or not), for catalogues and UIs. */
+typedef struct {
+  const char* name;            /* "ent" */
+  const char* kind;            /* as arc_head.kind */
+  int n;                       /* labels */
+  const char* const* labels;
+  int enabled;                 /* reported (in arc_at2_config.heads, or all) */
+  int computed;                /* computed (enabled, or needed by the linker / Hindi) */
+} arc_at2_head_info;
+int arc_at2_n_heads(const arc_at2* m);   /* 0 when the tag layer is not loaded */
+int arc_at2_head_desc(const arc_at2* m, int i, arc_at2_head_info* out);   /* 0 / -1 */
 
 #ifdef __cplusplus
 }
