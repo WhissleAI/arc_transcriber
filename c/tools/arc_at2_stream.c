@@ -15,6 +15,7 @@
 #include "arc.h"
 #include "arc_base.h"
 #include "../tests/wav.h"
+#include "arc_model_name.h"
 
 static double now(void) {
   struct timespec t;
@@ -85,7 +86,7 @@ static char* read_all(const char* p) {
 
 int main(int argc, char** argv) {
   if (argc < 3) {
-    fprintf(stderr, "usage: %s V2_DIR file.wav [--threads N] [--lookahead 70,6] [--chunk-ms 100] [--hindi final|live|off] "
+    fprintf(stderr, "usage: %s V2_DIR|NAME file.wav [--threads N] [--lookahead 70,6] [--chunk-ms 100] [--hindi final|live|off] "
                     "[--hindi-every 1] [--int8] [--names FILE] [--endpoint-ms 640] [--check]\n", argv[0]);
     return 2;
   }
@@ -115,7 +116,9 @@ int main(int argc, char** argv) {
   }
   char err[1024];
   double t0 = now();
-  arc_at2* m = arc_at2_create(argv[1], threads, err, sizeof err);
+  char model_dir[1024];   /* V2_DIR, or a registry name such as at2-v2-int8 (the model cache, scripts/fetch_model.sh) */
+  if (arc_model_resolve(argv[1], argv[0], model_dir, sizeof model_dir)) return 1;
+  arc_at2* m = arc_at2_create(model_dir, threads, err, sizeof err);
   if (!m) {
     fprintf(stderr, "create: %s\n", err);
     return 1;

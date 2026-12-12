@@ -3,6 +3,43 @@
 Inference code, a CLI and a C library for **Arc**, a streaming audio model that returns a tagged transcript and
 read-outs every 100 ms.
 
+## Run Arc Transcriber v2 locally (5 minutes)
+
+Live English words with tags, linked names, utterance heads and a Hindi line, in your browser, from a C server on your
+own machine. Nothing leaves it.
+
+**You need:** macOS on Apple silicon, or Linux (x86_64 or arm64); a C compiler, `make` and `curl`
+(`xcode-select --install` on macOS, `sudo apt-get install build-essential curl ca-certificates` on Debian / Ubuntu);
+about **1.7 GB** of disk for the model. ONNX Runtime comes from Homebrew if you have it (`brew install onnxruntime`),
+else the script downloads the official 1.32.0 release into `third_party/` (sha256-pinned). Node 22+ only for the
+optional headless check.
+
+```bash
+git clone https://github.com/WhissleAI/arc_transcriber && cd arc_transcriber
+scripts/demo.sh            # builds, downloads + verifies the model (once), starts the server, prints the URL
+```
+
+The first run takes about a minute and a half on a fast connection (mostly the 1.63 GB download); later runs start in
+seconds. Open the printed URL (`http://127.0.0.1:8090/`, or the next free port), press the mic or "stream a sample".
+`scripts/demo.sh stop` stops it; `status`, `restart` and `logs` do what they say.
+
+- **Model:** `scripts/fetch_model.sh at2-v2-int8` downloads the 22 files (1.63 GB) from public links into
+  `~/.cache/arc/at2-v2-int8/` (`ARC_MODEL_HOME` to move it), checks each file's sha256, resumes after an interruption
+  and skips what is already verified. The list is [`models/at2-v2-int8.json`](models/at2-v2-int8.json); no weights
+  are in git. `arc-serve --model at2-v2-int8` and `arc-at2 at2-v2-int8 file.wav` take the name and find the cache
+  (`ARC_AUTO_FETCH=1` fetches on first use).
+- **Options:** `ARC_PORT=8091`, `ARC_LOOKAHEAD=70,1` (160 ms chunks, lower latency), `ARC_HINDI=off`,
+  `ARC_THREADS=N`, `ARC_ORT=/path/to/onnxruntime`.
+- **Speed** (Apple M-series, 6 performance cores, int8, streaming `examples/example_synth.wav` at real-time pace, with
+  Hindi): real-time factor about **0.16** at 560 ms chunks (`70,6`, the default) and **0.31** at 160 ms (`70,1`);
+  end-of-utterance latency about 0.6 s and 0.35 s. Details: [deploy/README.md](deploy/README.md#arc-transcriber-v2).
+- **Known limitations:** tags on typed or very short text are weaker than on natural speech; the toxicity head is off
+  by default (it over-fires; the page has a switch); one live stream at a time (each engine holds about 1.4 GB);
+  English in, English + Hindi out.
+- **Weights licence:** non-commercial (CC BY-NC 4.0 + the Whissle terms). The ASR is derived from NVIDIA
+  nemotron-speech-streaming-en-0.6b (NVIDIA Open Model License) and the Hindi decoder from Meta
+  NLLB-200-distilled-600M (CC BY-NC 4.0): see [MODEL_NOTICE.md](MODEL_NOTICE.md).
+
 ## What you get
 
 - A **transcript with inline tags** on names, numbers and entities, plus a written form ("2:30 p.m.", "$45").
@@ -88,7 +125,7 @@ More test options are in [docs/USAGE.md](docs/USAGE.md#tests).
 
 Code: CC BY-NC 4.0 plus the Whissle terms in [LICENSE](LICENSE), non-commercial use only. Weights: Arc weights
 CC BY-NC 4.0 under the same terms; the modified Moonshine Streaming tiny model is MIT; Arc Transcriber (full) uses
-NVIDIA Parakeet-TDT 0.6B v2 (CC-BY-4.0), downloaded from NVIDIA's repository. See [NOTICE](NOTICE).
+NVIDIA Parakeet-TDT 0.6B v2 (CC-BY-4.0), downloaded from NVIDIA's repository. Arc Transcriber v2's weights: see [MODEL_NOTICE.md](MODEL_NOTICE.md). See [NOTICE](NOTICE).
 
 - **Commercial use** (in a product or service, paid or hosted services, business use, or commercial use of outputs)
   needs a separate written licence from Whissle Inc.: ksingla@whissle.ai, https://whissle.ai.

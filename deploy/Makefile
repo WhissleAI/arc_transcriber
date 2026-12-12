@@ -9,7 +9,7 @@ CFLAGS ?= -O2
 B ?= build
 C := ../c
 VERSION ?= 0.1.0+$(shell git -C .. rev-parse --short HEAD 2>/dev/null || echo dev)
-CFLAGS += -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -pthread -I$(C)/include -Iserver
+CFLAGS += -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -pthread -I$(C)/include -I$(C)/tools -Iserver
 CFLAGS += -DARC_DEPLOY_VERSION=\"$(VERSION)\"
 LDLIBS += -lm -pthread
 ARC_ORT ?=
@@ -49,7 +49,7 @@ $(LIBARC): FORCE
 	$(MAKE) -C $(C) $(LIBARC_RULE)
 FORCE:
 
-$(OBJDIR)/%.o: server/%.c server/http.h server/audio.h
+$(OBJDIR)/%.o: server/%.c server/http.h server/audio.h $(C)/tools/arc_model_name.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 $(OBJDIR)/cJSON.o: $(CJSON_DIR)/cJSON.c

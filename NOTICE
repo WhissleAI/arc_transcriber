@@ -58,3 +58,7 @@ and libsndfile (via soundfile) are LGPL, and the optional NeMo path is Apache-2.
 
 deploy/third_party/cjson contains cJSON 1.7.19 (https://github.com/DaveGamble/cJSON), MIT License, Copyright (c) 2009-2017 Dave
 Gamble and cJSON contributors (licence in deploy/third_party/cjson/LICENSE). It is used only by the deploy server (deploy/).
+
+Arc Transcriber v2 (scripts/fetch_model.sh at2-v2-int8) downloads its weights at run time; they contain modified versions of
+NVIDIA nemotron-speech-streaming-en-0.6b (NVIDIA Open Model License) and Meta NLLB-200-distilled-600M (CC BY-NC 4.0).
+See MODEL_NOTICE.md.

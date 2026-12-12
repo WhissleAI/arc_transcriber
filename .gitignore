@@ -15,3 +15,6 @@ evals/*/results/raw/
 .env.*
 *.env
 !*.env.example
+
+# ONNX Runtime downloaded by scripts/demo.sh
+/third_party/

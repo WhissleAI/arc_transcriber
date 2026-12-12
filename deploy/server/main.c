@@ -38,6 +38,7 @@
 #include "audio.h"
 #include "cJSON.h"
 #include "http.h"
+#include "arc_model_name.h"
 #ifdef ARC_SERVE_TAGGER
 #include "arctag.h"
 #include "tagsrv.h"
@@ -2145,7 +2146,7 @@ int main(int argc, char** argv) {
     else if (!strcmp(argv[i], "--healthcheck")) return http_healthcheck(atoi(port_s), "/v1/health/ready");
     else if (!strcmp(argv[i], "--version")) { printf("arc-serve %s (libarc %s)\n", ARC_DEPLOY_VERSION, arc_version()); return 0; }
     else {
-      fprintf(stderr, "usage: %s [serve] [--port N] [--host ADDR] [--model DIR] [--lm FILE.arclm] [--lm-weight W] [--threads N]\n"
+      fprintf(stderr, "usage: %s [serve] [--port N] [--host ADDR] [--model DIR|NAME] [--lm FILE.arclm] [--lm-weight W] [--threads N]\n"
                       "       [--workers N] [--lookahead 70,6|70,1] [--hindi int8|fp32|off] [--static DIR] [--samples DIR]\n", argv[0]);
       return 2;
     }
@@ -2153,6 +2154,11 @@ int main(int argc, char** argv) {
   if (arc_abi_version() != ARC_ABI_VERSION) {
     fprintf(stderr, "arc-serve: libarc ABI %d, header %d\n", arc_abi_version(), ARC_ABI_VERSION);
     return 1;
+  }
+  static char model_res[1024];
+  if (model) {   /* --model at2-v2-int8: a registry name resolves to the model cache (scripts/fetch_model.sh) */
+    if (arc_model_resolve(model, argv[0], model_res, sizeof model_res)) return 1;
+    model = model_res;
   }
   if (find_model_dir(model, S.model_dir, sizeof S.model_dir)) {
     fprintf(stderr, "arc-serve: no Arc Mini folder (config.json, model.q4.safetensors, moonshine-streaming-tiny/) or Arc Transcriber v2 folder (tags/, asr/) at %s; set "
