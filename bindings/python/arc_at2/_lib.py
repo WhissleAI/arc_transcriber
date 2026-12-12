@@ -128,7 +128,8 @@ E_ARG, E_MODEL, E_VERSION, E_UNSUPPORTED, E_STATE, E_NOMEM, E_RUNTIME, E_OTHER =
 
 
 def _candidates():
-    """where libarc may be: ARC_LIB, next to this package (wheels / prebuilt), the checkout's c/build (pip install -e)"""
+    """where libarc may be: ARC_LIB, arc_at2/lib/ (a copy shipped with the package), a prebuilt release's lib/ (run from
+    its python/ folder), the checkout's c/build (pip install -e), $ARC_HOME/lib"""
     env = os.environ.get("ARC_LIB")
     if env:
         yield Path(env)
@@ -136,6 +137,7 @@ def _candidates():
     here = Path(__file__).resolve().parent
     for n in names:
         yield here / "lib" / n
+        yield here.parent.parent / "lib" / n   # a prebuilt release: python/arc_at2 next to lib/
     for root in (here.parent.parent.parent / "c" / "build", here.parent.parent / "c" / "build"):
         for n in names:
             yield root / "nft2" / n   # built with ONNX Runtime (audio)
