@@ -68,6 +68,7 @@ typedef struct {
   const arc_speaker_turn* turns;
   int n_turns;
   const char** utt_speaker;   /* parallel to r.utts */
+  const char** utt_hindi;     /* parallel to r.utts */
 } result_full;
 
 arc_result_build* arc_result_new(int n_utts) {
@@ -245,6 +246,11 @@ arc_result* arc_result_finish(arc_result_build* b, float audio_s, float wall_ms)
   full->n_turns = b->n_turns;
   full->utt_speaker = arc_arena_alloc(a, sizeof(char*) * (size_t)(b->n + 1));
   for (int i = 0; i < b->n; ++i) full->utt_speaker[i] = b->u[i].speaker;
+  full->utt_hindi = arc_arena_alloc(a, sizeof(char*) * (size_t)(b->n + 1));
+  for (int i = 0; i < b->n; ++i) {
+    full->utt_hindi[i] = b->u[i].hindi ? arc_arena_strdup(a, b->u[i].hindi) : NULL;
+    free(b->u[i].hindi);
+  }
   arc_free(b->u);
   arc_free(b->ev);
   arc_free(b);
@@ -274,6 +280,12 @@ const char* arc_utt_speaker(const arc_result* r, int i) {
   if (!r || i < 0 || i >= r->n_utts) return NULL;
   const result_full* f = (const result_full*)r;
   return f->utt_speaker ? f->utt_speaker[i] : NULL;
+}
+
+const char* arc_utt_hindi(const arc_result* r, int i) {
+  if (!r || i < 0 || i >= r->n_utts) return NULL;
+  const result_full* f = (const result_full*)r;
+  return f->utt_hindi ? f->utt_hindi[i] : NULL;
 }
 
 void arc_result_free(arc_result* r) {

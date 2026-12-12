@@ -122,6 +122,22 @@ python tools/compare_at2_asr.py models/at2/asr ref_70_1 --att 70,1              
 make ARC_ORT=/path/to/onnxruntime && build/nft2/test_at2_asr models/at2/asr 70,1 set.jsonl ref_70_1   # libarc vs PyTorch
 ```
 
+## Arc Transcriber v2 Hindi head: `arc_at2_hindi_*`
+
+An utterance-level English -> Hindi translation that reads the model's own states (the per-word ASR pieces and the tag
+trunk's CLS, word and audio states) at the end of each utterance. Two ONNX graphs run on ONNX Runtime (needs `ARC_ORT`):
+the lexical bridge (4 layers, which also computes every decoder layer's cross-attention keys / values once) and one
+decoder step with its self-attention cache (12 layers, d 1024, NLLB-200 target vocabulary pruned to 10,948 ids). The
+generation loop (greedy, or beam 4 with length penalty and no-repeat 3-gram) and the detokeniser are libarc's C.
+
+```bash
+python c/tools/export_at2_hindi.py --ckpt final_tag.pt --pack <hindi pack> --out model/hindi --int8
+make -C c ARC_ORT=/path/to/onnxruntime-linux-x64-1.23.2 build/nft2/test_at2_hindi
+c/build/nft2/test_at2_hindi model/hindi <fixtures>      # fixtures: c/tools/dump_at2_hindi.py
+```
+
+Model folder and graph I/O: [docs/at2_contract.md](docs/at2_contract.md#the-hindi-part-at2-c-hindi).
+
 ## Speed and memory
 
 | | Arc Mini (Apple M3 Pro, 4 threads) |
@@ -142,6 +158,7 @@ Raspberry Pi numbers: [raspberry-pi/](../raspberry-pi/README.md). Arc Transcribe
 | `src/arc_moon.*`, `arc_tok.*`, `arc_align.*` | Moonshine encoder / decoder, tokenizer, word times |
 | `src/arc_lm.*` | n-gram LM (ARCLM1 loader, shallow fusion); libc only |
 | `src/arc_nft2*` | Arc Transcriber Space; `arc_nft2_be.h` is its encoder backend interface |
+| `src/arc_at2_hindi.c` | Arc Transcriber v2 Hindi head (ONNX Runtime graphs, C generation loop and detokeniser) |
 | `src/arc_store.*`, `arc_kernels.c`, `arc_weights.c` | weights, 4-bit kernels (AVX2 / NEON), thread pool |
 | `tools/` | CLI tools and the reference dumpers / comparers used for parity |
 | `tests/` | unit tests and fixtures |
