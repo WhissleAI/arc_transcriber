@@ -108,6 +108,126 @@ arc_nft2_destroy(m);
 Streams (`arc_nft2_stream_*`) add live events, echo cancelling and Arc Tagger output; see
 [docs/LIBARC.md](../docs/LIBARC.md#arc-transcriber-space-reference) and [`examples/nft2_app.c`](examples/nft2_app.c).
 
+## Arc Transcriber v2: `arc_at2_*`
+
+A v2 model folder holds `asr/` (the streaming FastConformer RNNT on ONNX Runtime, see
+[docs/at2_contract.md](docs/at2_contract.md)) and `tags/` (the tag layer and names linker, libarc's own C, no ONNX
+Runtime). `arc_model_kind(dir)` tells a v1, NFT2 or v2 folder apart; the v1 and NFT2 calls are unchanged.
+
+```c
+arc_at2* m = arc_at2_create("arc-transcriber-v2", 4, err, sizeof err);
+arc_name_entry kb[] = {{.name = "Jabari Smith Jr.", .kind = "person"}};
+arc_at2_set_names(m, kb, 1);                          /* encoded once */
+arc_result* r = arc_at2_transcribe(m, pcm, n, NULL);  /* asr/ + tags/; one utterance */
+arc_result* t = arc_at2_tag_text(m, "call Jabari Smith", NULL);   /* typed text: tags/ only */
+const arc_head* h;
+int nh = arc_utt_heads(r, 0, &h);                     /* every head's read-out */
+```
+
+`arc_at2_tag_words(m, H, T, words, n, opt)` tags another recogniser's words, with or without the v2 encoder frames.
+Results are ordinary `arc_result`s: `arc_utt.tags` are the word heads' spans (`ent`, `num`, `pii`, `tox`, then
+`claim_w` as `"claim"`) with their v2 labels (`entity.mention.person`, `entity.number.percent`, ...), `arc_word.tag` the
+first of them over the word, `arc_utt.intent` the `intent2` head, `arc_utt.act` the `act` head (none: no label),
+`arc_result.events` the `events` head's runs, and `arc_result.names` one record per entity span whose type is a
+name (person, team, organization, place, product, event, law, work, space kinds; at most 8 words).
+
+`tags/` is written by `tools/export_at2_tags.py` from the checkpoint (weights are not in git):
+
+| file | |
+|---|---|
+| `tags.json` | dims, the heads in output order (name, kind, size, labels, regression z-stats), linker dims and thresholds |
+| `tags.safetensors` | tag layer, float32 (85 MB); `--int8`: int8 linear weights + float16 row scales (25 MB) |
+| `linker.safetensors` | names linker, float32 (203 MB, mostly the 262,144 x 192 n-gram table); `--bag-f16`: 103 MB |
+| `tokenizer.model` | the ASR SentencePiece model (BPE, 1,024 pieces): words are re-tokenised one by one |
+
+### Tag layer
+
+`src/arc_at2_tags.c`. Word channel: each word tokenised alone (`src/arc_at2_spm.c`, SentencePiece BPE, at most 512
+pieces), piece embeddings + positions, 2 pre-norm transformer layers (d 512, 8 heads, GELU FF 2,048), LayerNorm, mean
+over each word's pieces. Trunk: `[CLS] + encoder frames (LayerNorm 1,024 -> 512, + sinusoid) + words (+ position)`,
+each with a type embedding, 4 pre-norm layers with full attention, LayerNorm. Heads are linear layers on CLS, on the
+word rows or on the frame rows (80 ms). Decoding (`arc_at2_tags_decode`):
+
+| kind | read-out |
+|---|---|
+| `word` | per-word softmax; spans = maximal runs of one non-zero argmax class (p: its mean probability) |
+| `wbin` | per-word sigmoid; spans = runs >= 0.5 |
+| `cls` / `soft` | softmax; `cls` also the argmax label |
+| `bin` / `mbin` / `soft_mb` | sigmoid per label |
+| `reg` | the output de-normalised with the training mean / sd (values in the label's units) |
+| `frame` | per-frame sigmoid; events = per class, runs of frames >= 0.5 |
+| `sec` | sigmoid of the per-second mean logit (second s = frames with floor(0.08 t) = s) |
+| `fbin` | per-frame sigmoid |
+
+The heads of the leg-4 checkpoint (labels in `tags.json`):
+
+| head | kind | n | |
+|---|---|---|---|
+| `ent` | word | 408 | entity mentions and terms (`entity.mention.person`, ...) |
+| `num` | word | 28 | numbers (`entity.number.percent`, ordinal, duration, ...) |
+| `pii` | word | 14 | contacts / personal data (`entity.contact.phone`, ...) |
+| `tox` | word | 9 | toxicity spans |
+| `claim_w` | wbin | 1 | words of a factual claim |
+| `pii_ask` | bin | 1 | asks for personal data |
+| `safety` | mbin | 9 | safety categories |
+| `intent_lg` / `intent_j2` / `intent2` / `slurp` | cls | 36 / 24 / 92 / 92 | intent taxonomies (`intent2` is `arc_utt.intent`) |
+| `act` | cls | 8 | dialogue act |
+| `subject` / `subject_llm` | cls | 12 / 17 | topic |
+| `tt_informal` / `tt_confhes` / `tt_sarcasm` | bin | 1 | tone of the text |
+| `claim` / `claim_cw` | bin | 1 | has a claim / a check-worthy claim |
+| `emo` | soft | 5 | emotion (neutral, happy, angry, sad, surprised) |
+| `dim` | reg | 3 | arousal, dominance, valence |
+| `tone` | reg | 3 | speed, pitch, volume |
+| `ta_rate` / `ta_pitch` | cls | 3 | speaking rate / pitch range band |
+| `ta_styles` | soft_mb | 5 | whisper, shout, laughing / crying / singing speech |
+| `role` / `gender` | cls | 17 / 5 | speaker role, gender |
+| `syn` | bin | 1 | synthetic speech |
+| `n_spk` | cls | 3 | speakers (1, 2, 3+) |
+| `overlap` / `ovl_speech` | bin | 1 | overlapping speech |
+| `pausing` | cls | 2 | normal / frequent pauses |
+| `vm` | reg | 18 | voice measures (words/s, pauses, F0, loudness, jitter, shimmer, HNR) |
+| `events` | frame | 47 | sound and channel events |
+| `ast` | sec | 31 | per-second sound tags |
+| `splice` / `chg` | fbin | 1 | splice point / speaker change |
+
+On the text path (no frames) the frame heads are absent and the audio-judged utterance heads (`dim`, `tone`, `ta_*`,
+`gender`, `syn`, `n_spk`, `overlap`, `ovl_speech`, `pausing`, `vm`) carry no information.
+
+### Names linker
+
+`src/arc_at2_link.c`. Each list entry's spoken form (lower case, digits spoken, `-` as a space, a final `'s`
+dropped) and aliases are encoded once (`arc_at2_set_names`): hashed character 3/4-grams, phonetic 2/3-grams, words and
+the whole key, mean-pooled from a 262,144-row table, MLP, plus a kind embedding, normalised. A mention (trunk word
+states over the span, mean and max, + the same encoder over the heard words + the expected kind) scores the whole list
+in one matrix product; the top 32 are reranked with 15 string / sound-alike features and a not-in-list logit. Then
+the list check (an exact name / alias, or a partial name held by one entry) and the string snap (difflib ratio,
+phonetic key) turn `not_in_list` / `abstain` into `linked` (`arc_name.via` "alias", "partial", "snap"). Thresholds
+`t_link` / `t_nil` (0.5) are in `tags.json`.
+
+### Parity (leg 4, 40 reference clips: 12 held-out test sources x 3 + 4 LibriSpeech test-clean, 295 s)
+
+| check | result |
+|---|---|
+| word pieces (SentencePiece BPE) | identical: 40 x 2 paths, and 37,442 distinct test-set words vs sentencepiece |
+| trunk, word channel, every head's logits (fp32) | max abs diff / max(1, abs ref) 2.0e-5, cosine 1.0000000 |
+| decoded tags (word classes, spans, labels, 0.5 decisions, events), fp32 | 21,913 / 21,913 identical (audio and text paths) |
+| names linker, lists of 10 / 100 / 10,000 entries | 336 decisions (112 mentions x 3 lists) identical; 3 are exact ties between two entries with the same spoken form (either is right; not counted); p within 3.7e-6 |
+| int8 tag layer | 125 / 21,910 decoded items differ (0.6 %) |
+| float16 n-gram table | link decisions identical, p within 6.8e-5 |
+| public API (`arc_at2_tag_words` / `arc_at2_tag_text`) | tags, intent and names records identical (`build/test_at2_api`) |
+
+```bash
+python tools/dump_at2_tags.py --model-code MODEL_CODE --asr final_asr.nemo --tag final_tag.pt --refset REFSET \
+    --vocab names_vocab.json --out REF          # PyTorch reference dumps
+build/test_at2_tags V2/tags REF [--spm words.jsonl] [--enc STREAMED_H_DIR]
+build/test_at2_link V2/tags REF [--c-trunk]
+build/test_at2_api V2 REF
+```
+
+Speed (CPU, 4 threads, x86-64 AVX2): the tag layer adds about 10 ms per second of audio (RTFx ~100 on its own; the
+text path ~1.4 ms per utterance); linking costs 1-3 ms per mention for lists of 10-100 entries and ~9 ms for 10,000
+(+ ~8 ms for the string snap); encoding a 10,000-entry list takes ~0.6 s, once.
+
 ## Speed and memory
 
 | | Arc Mini (Apple M3 Pro, 4 threads) |
@@ -128,6 +248,7 @@ Raspberry Pi numbers: [raspberry-pi/](../raspberry-pi/README.md). Arc Transcribe
 | `src/arc_moon.*`, `arc_tok.*`, `arc_align.*` | Moonshine encoder / decoder, tokenizer, word times |
 | `src/arc_lm.*` | n-gram LM (ARCLM1 loader, shallow fusion); libc only |
 | `src/arc_nft2*` | Arc Transcriber Space; `arc_nft2_be.h` is its encoder backend interface |
+| `src/arc_at2*` | Arc Transcriber v2: public calls (`arc_at2.c`), tag layer, names linker, SentencePiece BPE |
 | `src/arc_store.*`, `arc_kernels.c`, `arc_weights.c` | weights, 4-bit kernels (AVX2 / NEON), thread pool |
 | `tools/` | CLI tools and the reference dumpers / comparers used for parity |
 | `tests/` | unit tests and fixtures |

@@ -6,7 +6,8 @@
  * output, every head's logits (max abs diff, cosine), and the decoded tags (word classes and spans, utterance labels,
  * threshold decisions: identical) on the audio path (encoder frames + the model's own words) and the text path (the
  * gold words alone). --enc H_DIR: the audio path reads H from H_DIR/<uid>.npy instead (e.g. the streamed encoder of
- * libarc's ASR) and reports the decoded-tag agreement with the offline reference instead of exactness. --spm: lines
+ * libarc's ASR) and reports the decoded-tag agreement with the offline reference instead of exactness; --loose does
+ * the same for the reference frames (int8 weights: decisions only, no tolerances). --spm: lines
  * {"w": word, "ids": [...]} from sentencepiece, checked exactly. --bench: CPU time per second of audio.
  * Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see LICENSE. */
 #include <dirent.h>
@@ -156,7 +157,7 @@ int main(int argc, char** argv) {
     fprintf(stderr, "usage: %s MODEL/tags REF_DIR [--threads N] [--enc H_DIR] [--spm WORDS.jsonl] [--bench] [-v]\n", argv[0]);
     return 2;
   }
-  int threads = 4, bench = 0, verbose = 0;
+  int threads = 4, bench = 0, verbose = 0, loose = 0;
   const char *enc_dir = NULL, *spm_file = NULL;
   for (int i = 3; i < argc; ++i) {
     if (!strcmp(argv[i], "--threads") && i + 1 < argc) threads = atoi(argv[++i]);
@@ -164,6 +165,7 @@ int main(int argc, char** argv) {
     else if (!strcmp(argv[i], "--spm") && i + 1 < argc) spm_file = argv[++i];
     else if (!strcmp(argv[i], "--bench")) bench = 1;
     else if (!strcmp(argv[i], "-v")) verbose = 1;
+    else if (!strcmp(argv[i], "--loose")) loose = 1;
   }
   arc_at2_tags* t = arc_at2_tags_load(argv[1]);
   if (!t) {
@@ -283,9 +285,18 @@ int main(int argc, char** argv) {
         continue;
       }
       double dt = arc_time_ms() - t0;
+      for (int rep = 0; bench && rep < 3; ++rep) {   /* --bench: the best of 3 more runs, no debug copies */
+        arc_at2_tag_out ob;
+        double b0 = arc_time_ms();
+        if (!arc_at2_tags_run(t, pool, H, (int)T, path ? 0 : T_valid, pc, pw, L, 0, &ob)) {
+          double bt = arc_time_ms() - b0;
+          if (bt < dt) dt = bt;
+          arc_at2_tag_out_free(&ob);
+        }
+      }
       if (path) ms_text += dt;
       else ms_audio += dt, audio_s += T_valid * 0.08;
-      if (strict) {
+      if (strict && !loose) {
         long r, cc;
         char nm[64];
         snprintf(nm, sizeof nm, "%s_wc", pre);
@@ -323,7 +334,7 @@ int main(int argc, char** argv) {
       arc_at2_decoded d;
       arc_at2_tags_decode(t, &o, &d);
       int items = 0;
-      int b = cmp_dec(t, &d, J(ref, path ? "dec_t" : "dec_a"), names[u], pre, path ? 0 : T_valid, strict, &items);
+      int b = cmp_dec(t, &d, J(ref, path ? "dec_t" : "dec_a"), names[u], pre, path ? 0 : T_valid, strict && !loose, &items);
       dec_bad += b, dec_items += items;
       if (strict && b) g_fail++;
       arc_at2_decoded_free(&d);
@@ -339,11 +350,10 @@ int main(int argc, char** argv) {
          "\"threads\": %d, \"audio_s\": %.1f, \"ms_audio_path\": %.1f, \"ms_text_path\": %.1f, \"ms_per_audio_s\": %.2f, \"enc\": \"%s\"}\n",
          nu, piece_bad, dec_items, dec_bad, g_maxrel, g_mincos, threads, audio_s, ms_audio, ms_text,
          audio_s > 0 ? ms_audio / audio_s : 0, enc_dir ? "external" : "reference");
-  (void)bench;
   arc_pool_destroy(pool);
   arc_at2_tags_free(t);
   for (int i = 0; i < nu; ++i) arc_free(names[i]);
-  if (enc_dir) return 0;
+  if (enc_dir || loose) return 0;
   printf(g_fail ? "FAIL\n" : "PASS\n");
   return g_fail ? 1 : 0;
 }

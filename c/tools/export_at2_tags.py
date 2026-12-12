@@ -6,7 +6,8 @@ Reads only the checkpoint's state dicts and metadata (torch.load); no model code
 
     tags.json            format "arc-at2-tags" v1: trunk / word channel dims, the heads in output order (name, kind,
                          size, labels, regression z-stats), linker dims, decision thresholds, list kinds
-    tags.safetensors     TagLayer weights, float32, the checkpoint's names ("word.enc.layers.0.self_attn.in_proj_weight")
+    tags.safetensors     TagLayer weights, float32, the checkpoint's names ("word.enc.layers.0.self_attn.in_proj_weight");
+                         with --int8 the linear weights as int8 + a float16 scale per row (libarc's packed layout)
     linker.safetensors   NameLinker weights, float32 (names.bag.weight [262144, 192] float16 with --bag-f16: half the
                          size, link decisions checked identical on the reference set)
     tokenizer.model      the ASR SentencePiece model (words are re-tokenised one at a time for the word channel)
@@ -43,7 +44,7 @@ def write_safetensors(path, tensors, meta=None):
     hdr, off, blobs = {}, 0, []
     for k, a in tensors.items():
         a = np.ascontiguousarray(a)
-        dt = {np.dtype(np.float32): "F32", np.dtype(np.float16): "F16"}[a.dtype]
+        dt = {np.dtype(np.float32): "F32", np.dtype(np.float16): "F16", np.dtype(np.int8): "I8"}[a.dtype]
         b = a.tobytes()
         hdr[k] = {"dtype": dt, "shape": list(a.shape), "data_offsets": [off, off + len(b)]}
         blobs.append(b); off += len(b)
@@ -63,6 +64,7 @@ def main():
     ap.add_argument("--asr", required=True, help="the ASR .nemo (for its tokenizer.model)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--bag-f16", action="store_true")
+    ap.add_argument("--int8", action="store_true", help="tag layer matrices as int8 (per-row symmetric scale; libarc's packed layout)")
     ap.add_argument("--t-link", type=float, default=0.5)
     ap.add_argument("--t-nil", type=float, default=0.5)
     a = ap.parse_args()
@@ -85,7 +87,19 @@ def main():
         heads.append(h)
     cfg = ck["tag_cfg"]
     sd["cls"] = sd["cls"].reshape(-1)
-    write_safetensors(f"{a.out}/tags.safetensors", sd, {"format": "arc-at2-tags"})
+    meta = {"format": "arc-at2-tags"}
+    if a.int8:   # every linear weight of the trunk, word channel, audio projection and heads: q int8 [O, K], s float16 [O]
+        lay = {}
+        for k in [k for k, v in sd.items() if v.ndim == 2 and (k.endswith("_weight") or k.endswith(".weight")) and
+                  not k.startswith(("word.emb", "word.pos", "wpos", "typ"))]:
+            w = sd.pop(k)
+            sc = np.maximum(np.abs(w).max(1), 1e-12) / 127.0
+            sc16 = sc.astype(np.float16)
+            q = np.clip(np.rint(w / sc16.astype(np.float32)[:, None]), -127, 127).astype(np.int8)
+            sd[k + "::q"], sd[k + "::s"] = q, sc16
+            lay[k] = {"s": "int8", "shape": list(w.shape)}
+        meta["steertts_quant"] = json.dumps({"layout": lay}, separators=(",", ":"))
+    write_safetensors(f"{a.out}/tags.safetensors", sd, meta)
     ls = {k: v.float().numpy() for k, v in ck["linker"].items()}
     ls["log_tau"] = ls["log_tau"].reshape(1)
     if a.bag_f16:
