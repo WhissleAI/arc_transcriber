@@ -13,7 +13,9 @@ data will not change.
   (kernel 9), `dw_striding` subsampling x8 (one encoder frame = 80 ms).
 - Front end: 128 log-mel bins, 16 kHz, n_fft 512, window 400 (Hann, symmetric, centred in 512), hop 160,
   pre-emphasis 0.97, |STFT|^2, `log(fb @ p + 2^-24)`, no normalisation, no dither at inference,
-  `stft_center` with zero padding. Mel frames: `n_samples // 160 + 1`.
+  `stft_center` with zero padding. Mel frames: `n_samples // 160 + 1`, the last one set to 0 (the
+  preprocessor masks frames from `n // 160` on to its pad value), and all of them are streamed, exactly as NeMo's
+  `CacheAwareStreamingAudioBuffer` does.
 - RNNT: SentencePiece vocabulary of 1024 pieces, blank = 1024 (so 1025 logits). Prediction net: embedding 640,
   2-layer LSTM 640. Joint: `enc 1024 -> 640`, `pred 640 -> 640`, ReLU, `640 -> 1025`. Greedy, at most 10 symbols per
   encoder frame.
