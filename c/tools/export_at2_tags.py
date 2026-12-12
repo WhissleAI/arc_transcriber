@@ -1,0 +1,111 @@
+"""Export the Arc Transcriber v2 tag layer and names linker for libarc (arc_at2_tags_* / arc_at2_link_*).
+
+    python tools/export_at2_tags.py --tag final_tag.pt --asr final_asr.nemo --out MODEL/tags [--bag-f16]
+
+Reads only the checkpoint's state dicts and metadata (torch.load); no model code is imported. Writes MODEL/tags/:
+
+    tags.json            format "arc-at2-tags" v1: trunk / word channel dims, the heads in output order (name, kind,
+                         size, labels, regression z-stats), linker dims, decision thresholds, list kinds
+    tags.safetensors     TagLayer weights, float32, the checkpoint's names ("word.enc.layers.0.self_attn.in_proj_weight")
+    linker.safetensors   NameLinker weights, float32 (names.bag.weight [262144, 192] float16 with --bag-f16: half the
+                         size, link decisions checked identical on the reference set)
+    tokenizer.model      the ASR SentencePiece model (words are re-tokenised one at a time for the word channel)
+
+Weights are not in git; see c/README.md for the folder layout. Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0.
+"""
+import argparse, hashlib, json, os, struct, tarfile
+
+import numpy as np
+
+# head kinds and the label lists of the fixed-size heads (the checkpoint's vocab holds the categorical ones)
+HEADS = [  # (name, kind, vocab key or None)
+    ("ent", "word", "entity"), ("num", "word", "number"), ("pii", "word", "pii"), ("tox", "word", "tox"), ("claim_w", "wbin", None),
+    ("pii_ask", "bin", None), ("safety", "mbin", "safety"), ("intent_lg", "cls", "intent_lg"), ("intent_j2", "cls", "intent_j2"),
+    ("intent2", "cls", "intent2"), ("slurp", "cls", "slurp"), ("act", "cls", "act"), ("subject", "cls", "subject"),
+    ("subject_llm", "cls", "subject_llm"), ("tt_informal", "bin", None), ("tt_confhes", "bin", None), ("tt_sarcasm", "bin", None),
+    ("claim", "bin", None), ("claim_cw", "bin", None), ("emo", "soft", None), ("dim", "reg", None), ("tone", "reg", None),
+    ("ta_rate", "cls", "ta_rate"), ("ta_pitch", "cls", "ta_pitch"), ("ta_styles", "soft_mb", None), ("role", "cls", "role"),
+    ("gender", "cls", "gender"), ("syn", "bin", None), ("n_spk", "cls", None), ("overlap", "bin", None), ("ovl_speech", "bin", None),
+    ("pausing", "cls", "pausing"), ("vm", "reg", None), ("events", "frame", "events"), ("ast", "sec", None), ("splice", "fbin", None),
+    ("chg", "fbin", None)]
+FIXED = {"emo": ["neutral", "happy", "angry", "sad", "surprised"], "dim": ["arousal", "dominance", "valence"],
+         "tone": ["speed", "pitch", "volume"], "ta_styles": ["whisper", "shout", "laughing_speech", "crying_speech", "singing_speech"],
+         "vm": ["wps", "wps_voiced", "voiced_frac", "n_pause", "pause_mean_s", "pause_max_s", "pause_frac", "f0_mean_hz", "f0_sd_hz",
+                "f0_sd_st", "f0_p10", "f0_p90", "loud_mean_db", "loud_sd_db", "rms_dbfs", "jitter_local", "shimmer_local", "hnr_db"],
+         "n_spk": ["1", "2", "3+"], "ta_rate": ["style.rate.slow", "style.rate.normal", "style.rate.fast"],
+         "ta_pitch": ["style.pitch_range.monotone", "style.pitch_range.normal", "style.pitch_range.expressive"]}
+KINDS = ["other", "person", "organization", "place", "team", "product", "event", "law", "work", "lunar_feature", "spacecraft",
+         "celestial", "mission"]
+KIND_ALIAS = {"crew": "person", "vehicle": "spacecraft", "site": "lunar_feature", "org": "organization", "work_product": "work"}
+
+
+def write_safetensors(path, tensors, meta=None):
+    hdr, off, blobs = {}, 0, []
+    for k, a in tensors.items():
+        a = np.ascontiguousarray(a)
+        dt = {np.dtype(np.float32): "F32", np.dtype(np.float16): "F16"}[a.dtype]
+        b = a.tobytes()
+        hdr[k] = {"dtype": dt, "shape": list(a.shape), "data_offsets": [off, off + len(b)]}
+        blobs.append(b); off += len(b)
+    if meta:
+        hdr["__metadata__"] = meta
+    h = json.dumps(hdr, separators=(",", ":")).encode()
+    h += b" " * ((8 - len(h) % 8) % 8)
+    with open(path, "wb") as f:
+        f.write(struct.pack("<Q", len(h))); f.write(h)
+        for b in blobs:
+            f.write(b)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--tag", required=True, help="final_tag.pt (tag layer + linker state dicts)")
+    ap.add_argument("--asr", required=True, help="the ASR .nemo (for its tokenizer.model)")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--bag-f16", action="store_true")
+    ap.add_argument("--t-link", type=float, default=0.5)
+    ap.add_argument("--t-nil", type=float, default=0.5)
+    a = ap.parse_args()
+    import torch
+    ck = torch.load(a.tag, map_location="cpu", weights_only=False)
+    os.makedirs(a.out, exist_ok=True)
+    sd = {k: v.float().numpy() for k, v in ck["tag"].items()}
+    hd, voc, zst = ck["head_dims"], ck["vocab"], ck["zstats"]
+    heads = []
+    for name, kind, vk in HEADS:
+        if f"heads.{name}.weight" not in sd:
+            continue
+        n = int(sd[f"heads.{name}.weight"].shape[0])
+        assert n == hd[name], (name, n, hd[name])
+        labs = list(voc.get(vk, [])) if vk else list(FIXED.get(name, []))
+        labs = (labs + [str(i) for i in range(len(labs), n)])[:n]
+        h = dict(name=name, kind=kind, n=n, labels=labs)
+        if kind == "reg":
+            h["zstats"] = [[zst[f"{name}:{i}"][0], zst[f"{name}:{i}"][1]] if f"{name}:{i}" in zst else [0.0, 1.0] for i in range(n)]
+        heads.append(h)
+    cfg = ck["tag_cfg"]
+    sd["cls"] = sd["cls"].reshape(-1)
+    write_safetensors(f"{a.out}/tags.safetensors", sd, {"format": "arc-at2-tags"})
+    ls = {k: v.float().numpy() for k, v in ck["linker"].items()}
+    ls["log_tau"] = ls["log_tau"].reshape(1)
+    if a.bag_f16:
+        ls["names.bag.weight"] = ls["names.bag.weight"].astype(np.float16)
+    write_safetensors(f"{a.out}/linker.safetensors", ls, {"format": "arc-at2-linker"})
+    with tarfile.open(a.asr) as t:
+        mem = [m for m in t.getmembers() if m.name.endswith("tokenizer.model")][0]
+        open(f"{a.out}/tokenizer.model", "wb").write(t.extractfile(mem).read())
+    meta = dict(format="arc-at2-tags", version=1, step=ck.get("step"),
+                tag=dict(n_tok=cfg["n_tok"], d_enc=cfg["d_enc"], d=cfg["d"], n_layers=cfg["n_layers"], heads=cfg["heads"],
+                         wc_layers=cfg["wc_layers"], ff=4 * cfg["d"], max_pieces=512, max_words=1024, frame_s=0.08, ln_eps=1e-5),
+                heads=heads, linker=dict(ck["linker_cfg"], t_link=a.t_link, t_nil=a.t_nil, kinds=KINDS, kind_alias=KIND_ALIAS,
+                                         bag_dtype="F16" if a.bag_f16 else "F32"),
+                sources=dict(asr="nemotron-speech-streaming-en-0.6b fine-tuned (Arc Transcriber v2 leg 4)",
+                             tokenizer="the ASR model's SentencePiece BPE, 1024 pieces"))
+    json.dump(meta, open(f"{a.out}/tags.json", "w"), indent=1)
+    for f in ("tags.safetensors", "linker.safetensors", "tokenizer.model", "tags.json"):
+        h = hashlib.sha256(open(f"{a.out}/{f}", "rb").read()).hexdigest()
+        print(f"{f}\t{os.path.getsize(f'{a.out}/{f}')}\t{h}")
+
+
+if __name__ == "__main__":
+    main()
