@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "arc-at2"
+version = "0.1.0"
+description = "Arc Transcriber v2 in Python: a thin ctypes binding to libarc (live English transcript, inline tags, linked names, utterance heads, Hindi)"
+readme = "README.md"
+license = {text = "CC-BY-NC-4.0 with the Whissle terms in LICENSE; non-commercial use only; commercial licences from Whissle Inc."}
+authors = [{name = "Whissle Inc."}]
+requires-python = ">=3.9"
+dependencies = ["numpy"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[tool.setuptools]
+packages = ["arc_at2"]
+
+[tool.setuptools.package-data]
+# a prebuilt libarc (and ONNX Runtime) copied into arc_at2/lib/ ships with the package; otherwise the checkout's c/build
+arc_at2 = ["lib/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

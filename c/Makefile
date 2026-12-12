@@ -13,7 +13,7 @@ endif
 ifneq ($(CPU),)
 CFLAGS += -mcpu=$(CPU)
 endif
-CFLAGS += -std=c11 -Iinclude -Isrc -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -pthread
+CFLAGS += -std=c11 -Iinclude -Isrc -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -pthread -fPIC
 LDLIBS += -lm
 # NFT2 (Arc Transcriber Space) encoder + RNNT backend: make ARC_ORT=/path/to/onnxruntime (its include/ and lib/) links
 # ONNX Runtime and builds into build/nft2/; without it the library stays dependency-free and arc_nft2_create reports that no backend is built in.
@@ -41,6 +41,18 @@ UNIT := test_num test_ntext test_tidy test_date test_post test_echo test_speaker
 TESTS := $(UNIT) test_moon test_tok test_transcribe test_full store_hash test_whole_long test_score test_stream test_at2_asr test_at2_tags test_at2_link test_at2_api test_at2_hindi test_at2_hindi_api
 
 all: $(B)/libarc.a $(B)/arc-transcribe $(B)/arc-stream $(B)/arc-score $(B)/arc-parity $(B)/arc-trim $(B)/arc-nft2 $(B)/arc-at2 $(B)/arc-at2-stream $(B)/nft2-app-example $(addprefix $(B)/,$(TESTS))
+
+# the shared library (bindings: Python ctypes, ...): make shared [ARC_ORT=...] -> build[/nft2]/libarc.dylib or .so
+ifeq ($(shell uname -s),Darwin)
+SO := dylib
+SOFLAGS := -dynamiclib -install_name @rpath/libarc.dylib -Wl,-rpath,@loader_path
+else
+SO := so
+SOFLAGS := -shared -Wl,-soname,libarc.so -Wl,-rpath,'$$ORIGIN'
+endif
+shared: $(B)/libarc.$(SO)
+$(B)/libarc.$(SO): $(OBJ)
+	$(CC) $(CFLAGS) $(SOFLAGS) $^ $(LDLIBS) -o $@
 
 $(B)/%.o: src/%.c $(HDR) | $(B)
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -102,4 +114,4 @@ install: $(B)/libarc.a $(B)/arc-transcribe $(B)/arc-stream
 	cp $(B)/arc-transcribe $(B)/arc-stream $(PREFIX)/bin/
 clean:
 	rm -rf build
-.PHONY: all clean test parity install
+.PHONY: all clean test parity install shared
