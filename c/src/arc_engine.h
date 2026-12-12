@@ -26,6 +26,7 @@ typedef struct {
   int n_alts;
   char** alts;         /* malloc'd */
   float* alt_p;
+  const char* tag_name;   /* a tag by name (v2 labels, owned elsewhere), in place of tag; NULL: none */
 } arc_wordb;
 
 typedef struct {
@@ -71,6 +72,11 @@ char* arc_arena_strdup(arc_arena* a, const char* s);
 void arc_arena_free(arc_arena* a);
 
 typedef struct {
+  int n;
+  const arc_head* h;   /* in the result's arena */
+} arc_utt_heads_b;
+
+typedef struct {
   arc_utt_build* u;
   int n;
   arc_event* ev;
@@ -86,11 +92,13 @@ typedef struct {
   int n_speakers;
   arc_speaker_turn* turns;   /* in the arena (engine.py diarization) */
   int n_turns;
+  arc_utt_heads_b* heads;    /* Arc Transcriber v2: per utterance, in the arena, or NULL */
 } arc_result_build;
 
 arc_result_build* arc_result_new(int n_utts);
 /* Packs the build into one arc_result (frees the build). */
 arc_result* arc_result_finish(arc_result_build* b, float audio_s, float wall_ms);
+const arc_utt_heads_b* arc_result_heads(const arc_result* r);   /* v2 heads per utterance, or NULL */
 void arc_result_add_event(arc_result_build* b, const char* label, float start, float end, float p);
 
 struct arc_engine {

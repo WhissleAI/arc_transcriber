@@ -596,6 +596,52 @@ typedef struct {
 } arc_nft2_event;
 const arc_nft2_event* arc_nft2_stream_events(arc_nft2_stream* s, int* n);
 
+/* ================================================================ Arc Transcriber v2 (at2)
+ *
+ * The v2 model folder holds asr/ (the streaming FastConformer RNNT, ONNX Runtime; c/docs/at2_contract.md) and tags/
+ * (the tag layer and names linker, libarc's C; tools/export_at2_tags.py). One trunk reads the encoder frames and the
+ * words and gives every v2 head: word spans (entities, numbers, contacts, toxicity, claims) as arc_utt.tags and
+ * arc_word.tag, utterance labels (intent, act, emotion, ...), frame events, and names linked to the list (arc_name).
+ * The v1 / NFT2 API is unchanged: pick the constructor with arc_model_kind(dir).
+ *
+ *   arc_at2* m = arc_at2_create("arc-transcriber-v2", 4, err, sizeof err);
+ *   arc_at2_set_names(m, kb, n);
+ *   arc_result* r = arc_at2_transcribe(m, pcm, n, NULL);      // needs asr/ (make ARC_ORT=...)
+ *   arc_result* t = arc_at2_tag_text(m, "call Jabari Smith", NULL);   // typed text: tags/ only, no ONNX Runtime
+ *   const arc_head* h; int nh = arc_utt_heads(r, 0, &h);   // every head of utterance 0 */
+enum { ARC_MODEL_UNKNOWN = 0, ARC_MODEL_V1 = 1, ARC_MODEL_NFT2 = 2, ARC_MODEL_AT2 = 3 };
+int arc_model_kind(const char* dir);   /* what dir holds: arc_create / arc_nft2_create / arc_at2_create */
+
+typedef struct arc_at2 arc_at2;
+/* dir: the v2 folder (tags/ required; asr/ optional: without it, or without ONNX Runtime, only the text and external-
+ * words calls work). NULL + message in err on failure. */
+arc_at2* arc_at2_create(const char* dir, int threads, char* err, size_t err_len);
+void arc_at2_destroy(arc_at2* m);
+/* The names list for linking (arc_name records), encoded once; n = 0 clears it. 0 / -1. */
+int arc_at2_set_names(arc_at2* m, const arc_name_entry* names, int n);
+/* One utterance of 16 kHz mono float PCM: the words, tags, heads and names. opt: names (link to the list, default 1
+ * when a list is set), events (frame events, default 1); NULL = defaults. NULL on failure (arc_last_error). */
+arc_result* arc_at2_transcribe(arc_at2* m, const float* pcm, size_t n, const arc_options* opt);
+/* Typed text (split on spaces): the text path (no audio heads). */
+arc_result* arc_at2_tag_text(arc_at2* m, const char* text, const arc_options* opt);
+/* Another recogniser's words with the v2 encoder frames H [T, 1024] (H NULL: words only). */
+arc_result* arc_at2_tag_words(arc_at2* m, const float* H, int T, const arc_ext_word* words, int n, const arc_options* opt);
+
+/* One v2 head's read-out for an utterance (heads and labels: c/README.md "Arc Transcriber v2 tags"). */
+typedef struct {
+  const char* head;     /* "ent", "intent2", "emo", "events", ... */
+  const char* kind;     /* "word", "wbin", "cls", "soft", "soft_mb", "mbin", "bin", "reg", "frame", "sec", "fbin" */
+  int n;                /* columns */
+  const char* const* labels;   /* n */
+  int rows;             /* 1 (utterance heads), words, encoder frames (80 ms) or seconds (sec) */
+  const float* p;       /* [rows, n]: softmax (word, cls, soft) or sigmoid probabilities; reg: values in the label's
+                         * units (de-normalised) */
+  const char* label;    /* cls: the best label, else NULL */
+  float label_p;        /* its probability, else -1 */
+} arc_head;
+/* The v2 heads of utterance i (valid while r lives): their count, 0 for a v1 / NFT2 result. */
+int arc_utt_heads(const arc_result* r, int i, const arc_head** heads);
+
 #ifdef __cplusplus
 }
 #endif
