@@ -400,8 +400,10 @@ arc_nft2_be* arc_nft2_be_open(const char* dir, const arc_nft2_dims* dims, int ta
     arc_seterr("nft2 onnx: cannot map %s", path);
     goto fail;
   }
-  if (!(b->enc = encoder_session(b, dir, "encoder.onnx", threads))) goto fail;
-  if (dims->first > 0 && !(b->enc0 = encoder_session(b, dir, "encoder_first.onnx", threads))) goto fail;
+  if (!(b->enc = encoder_session(b, dir, dims->graph[0] ? dims->graph : "encoder.onnx", threads))) goto fail;
+  if (dims->first > 0 &&
+      !(b->enc0 = encoder_session(b, dir, dims->first_graph[0] ? dims->first_graph : "encoder_first.onnx", threads)))
+    goto fail;
   if (!(b->dec = plain_session(dir, "decoder.onnx")) || !(b->jenc = plain_session(dir, "joint_enc.onnx")) ||
       !(b->jnet = plain_session(dir, "joint_net.onnx")))
     goto fail;

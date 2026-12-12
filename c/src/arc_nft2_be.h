@@ -19,6 +19,9 @@ typedef struct {
   int chunk;         /* shift_size_frames[1] (56): new mel frames per later chunk */
   int pre;           /* pre_encode_cache_size[1] (9): mel frames of the previous chunk fed again in front */
   int pred_layers, pred_hidden, joint_hidden, vocab, blank, max_sym;
+  /* the graphs in onnx_dir; empty = "encoder.onnx" / "encoder_first.onnx" (nft2). Arc Transcriber v2 keeps one graph
+   * pair per lookahead (encoder_70_1.onnx, encoder_first_70_1.onnx, ...) over one shared encoder.weights. */
+  char graph[64], first_graph[64];
 } arc_nft2_dims;
 
 typedef struct arc_nft2_be arc_nft2_be;
