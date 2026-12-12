@@ -641,6 +641,61 @@ typedef struct {
 } arc_head;
 /* The v2 heads of utterance i (valid while r lives): their count, 0 for a v1 / NFT2 result. */
 int arc_utt_heads(const arc_result* r, int i, const arc_head** heads);
+/* ---------------------------------------------------------------------------------------------------------------
+ * Hindi translation (Arc Transcriber v2): an utterance-level English -> Hindi head that reads the model's own states,
+ * the per-word re-tokenised ASR pieces and the tag trunk's outputs (CLS, word states, audio states), at the end of
+ * an utterance. Two ONNX graphs (c/tools/export_at2_hindi.py); needs libarc built with ARC_ORT. Opt-in: an engine
+ * fills arc_utt.hindi only when a Hindi model folder is configured.
+ *
+ *   arc_at2_hindi_config c; arc_at2_hindi_config_default(&c);   // beam 4, 4 threads, fp32
+ *   arc_at2_hindi* h = arc_at2_hindi_create("model/hindi", &c, err, sizeof err);
+ *   arc_at2_hindi_input in = {cls, words, n_words, pieces, piece_word, n_pieces, audio, n_audio};
+ *   char* hi = arc_at2_hindi_translate(h, &in, 0);   // free(hi)
+ * --------------------------------------------------------------------------------------------------------------- */
+typedef struct arc_at2_hindi arc_at2_hindi;
+typedef struct {
+  int beam;              /* 1 greedy, else beam search width (default 4) */
+  int threads;           /* ONNX Runtime intra-op threads (default 4) */
+  int int8;              /* 1: hindi_step.int8.onnx (8-bit weights); 0: fp32 (default) */
+  float len_pen;         /* beam: score / length^len_pen (default 1) */
+  int no_repeat_ngram;   /* never repeat an emitted n-gram (default 3; 0 off) */
+  int max_len;           /* target tokens at most (default 160; also 3 x max(words, 4) + 10) */
+} arc_at2_hindi_config;
+typedef struct {
+  const float* cls;        /* [d_trunk] the trunk's CLS state */
+  const float* words;      /* [n_words, d_trunk] the trunk's word states */
+  int n_words;
+  const int* pieces;       /* [n_pieces] ASR SentencePiece ids, each word tokenised alone (arc_at2_word_pieces) */
+  const int* piece_word;   /* [n_pieces] the word index of each piece */
+  int n_pieces;
+  const float* audio;      /* [n_audio, d_trunk] the trunk's audio states (80 ms frames); NULL / 0 on the text path */
+  int n_audio;
+} arc_at2_hindi_input;
+void arc_at2_hindi_config_default(arc_at2_hindi_config* c);
+arc_at2_hindi* arc_at2_hindi_create(const char* dir, const arc_at2_hindi_config* c, char* err, size_t err_len);
+void arc_at2_hindi_free(arc_at2_hindi* h);
+/* Target ids (pruned vocabulary, no EOS); beam <= 0: the config's. Returns the count (only cap written), -1 on error. */
+int arc_at2_hindi_translate_ids(arc_at2_hindi* h, const arc_at2_hindi_input* in, int beam, int* out, int cap);
+/* The Hindi text (UTF-8, malloc'd: free()), NULL on error (arc_last_error). */
+char* arc_at2_hindi_translate(arc_at2_hindi* h, const arc_at2_hindi_input* in, int beam);
+/* Target ids -> text (NLLB pieces, U+2581 = space); malloc'd (free()). */
+char* arc_at2_hindi_decode(const arc_at2_hindi* h, const int* ids, int n);
+/* The utterance in Hindi, filled at the utterance's end by an engine with a Hindi model configured, else NULL. Valid
+ * until arc_result_free. (A function rather than an arc_utt field, so the ABI stays 2.) */
+const char* arc_utt_hindi(const arc_result* r, int i);
+
+/* Opt-in extras of an arc_at2 engine (all off by default).
+ * arc_at2_set_hindi: on = load <v2 dir>/hindi (c: NULL = arc_at2_hindi_config_default) and translate every final
+ * utterance of arc_at2_transcribe / arc_at2_tag_words / arc_at2_tag_text (arc_utt_hindi); off = unload. 0 / -1 (err).
+ * arc_at2_keep_trunk: keep the tag trunk's output rows in each result (arc_utt_trunk). */
+int arc_at2_set_hindi(arc_at2* m, int on, const arc_at2_hindi_config* c, char* err, size_t err_len);
+void arc_at2_keep_trunk(arc_at2* m, int on);
+/* The ASR lookahead: "70,1" (160 ms chunks) or "70,6" (560 ms); NULL = asr/config.json's default_lookahead. Takes
+ * effect at the next arc_at2_transcribe (the ASR is reopened). 0 / -1. */
+int arc_at2_set_lookahead(arc_at2* m, const char* lookahead);
+/* The tag trunk's output for utterance i (after its final LayerNorm; the Hindi head's input): rows [1 + T + W, D] =
+ * CLS, T audio frames (80 ms, H[:T_audio]), W words. Returns D, or 0 when not kept (valid until arc_result_free). */
+int arc_utt_trunk(const arc_result* r, int i, const float** rows, int* T, int* W);
 
 #ifdef __cplusplus
 }

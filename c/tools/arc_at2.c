@@ -1,8 +1,9 @@
 /* Arc Transcriber v2 end to end through the public API (arc_at2_transcribe: streaming ASR, then tags, heads, names):
- *   build/nft2/arc-at2 V2_DIR file.wav [more.wav ...] [--threads 4] [--manifest set.jsonl]
+ *   build/nft2/arc-at2 V2_DIR file.wav [more.wav ...] [--threads 4] [--manifest set.jsonl] [--hindi [--int8] [--beam 4]] [--lookahead 70,6]
+ * --hindi: also the Hindi translation of each utterance (V2_DIR/hindi; arc_at2_set_hindi).
  * V2_DIR holds asr/ and tags/. --manifest: JSON lines with uid, wav (relative to the manifest), ref (reference text,
  * optional); prints each utterance's text, inline tags, intent and act, then the RTFx (audio seconds / wall seconds of
- * arc_at2_transcribe) and, with refs, the WER (lower case, letters / digits / apostrophes).
+ * arc_at2_transcribe, the first clip of several not counted) and, with refs, the WER (lower case, letters / digits / apostrophes).
  * Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see LICENSE. */
 #define _POSIX_C_SOURCE 200809L
 #include <ctype.h>
@@ -63,7 +64,8 @@ int main(int argc, char** argv) {
     fprintf(stderr, "usage: %s V2_DIR file.wav [more.wav ...] [--threads N] [--manifest set.jsonl]\n", argv[0]);
     return 2;
   }
-  int threads = 4;
+  int threads = 4, hindi = 0, hint8 = 0, beam = 4;
+  const char* look = NULL;
   const char* manifest = NULL;
   const char* files[4096];
   const char* refs[4096];
@@ -72,6 +74,10 @@ int main(int argc, char** argv) {
   for (int i = 2; i < argc; ++i) {
     if (!strcmp(argv[i], "--threads") && i + 1 < argc) threads = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--manifest") && i + 1 < argc) manifest = argv[++i];
+    else if (!strcmp(argv[i], "--hindi")) hindi = 1;
+    else if (!strcmp(argv[i], "--lookahead") && i + 1 < argc) look = argv[++i];
+    else if (!strcmp(argv[i], "--int8")) hint8 = 1;
+    else if (!strcmp(argv[i], "--beam") && i + 1 < argc) beam = atoi(argv[++i]);
     else if (nf < 4096) {
       refs[nf] = NULL;
       files[nf++] = argv[i];
@@ -111,6 +117,18 @@ int main(int argc, char** argv) {
     fprintf(stderr, "create: %s\n", err);
     return 1;
   }
+  if (look) arc_at2_set_lookahead(m, look);
+  if (hindi) {
+    arc_at2_hindi_config hc;
+    arc_at2_hindi_config_default(&hc);
+    hc.threads = threads;
+    hc.int8 = hint8;
+    hc.beam = beam;
+    if (arc_at2_set_hindi(m, 1, &hc, err, sizeof err)) {
+      fprintf(stderr, "hindi: %s\n", err);
+      return 1;
+    }
+  }
   printf("load %.2f s\n", now() - t0);
   double audio = 0, wall = 0;
   long ed = 0, nw = 0;
@@ -129,8 +147,10 @@ int main(int argc, char** argv) {
       fprintf(stderr, "%s: %s\n", files[f], arc_last_error());
       return 1;
     }
-    audio += n / 16000.0;
-    wall += dt;
+    if (f > 0 || nf == 1) {   /* the first of several = warm-up (the ASR and Hindi sessions open on first use) */
+      audio += n / 16000.0;
+      wall += dt;
+    }
     char hyp[16384];
     size_t hl = 0;
     hyp[0] = 0;
@@ -142,6 +162,7 @@ int main(int argc, char** argv) {
       for (int t = 0; t < ut->n_tags; ++t) printf("    %s: %s\n", ut->tags[t].tag, ut->tags[t].text);
       if (ut->intent.label) printf("    intent %s %.2f\n", ut->intent.label, ut->intent.p);
       if (ut->act.label) printf("    act %s %.2f\n", ut->act.label, ut->act.p);
+      if (arc_utt_hindi(r, u)) printf("    hindi: %s\n", arc_utt_hindi(r, u));
     }
     if (refs[f]) {
       int a = norm_words(refs[f], W1, 4096), b = norm_words(hyp, W2, 4096);

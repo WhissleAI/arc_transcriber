@@ -26,7 +26,42 @@ struct arc_at2 {
   arc_at2_list* list;
   void* asr;   /* arc_at2_asr*, opened on first use */
   int asr_tried;
+  arc_at2_hindi* hindi;   /* arc_at2_set_hindi: translate each final (off by default) */
+  int keep_trunk;         /* arc_at2_keep_trunk: the trunk rows in each result */
+  char lookahead[16];     /* arc_at2_set_lookahead; empty = the ASR config's default */
 };
+
+int arc_at2_set_lookahead(arc_at2* m, const char* lookahead) {
+  if (!m || (lookahead && strlen(lookahead) >= sizeof m->lookahead)) return -1;
+  snprintf(m->lookahead, sizeof m->lookahead, "%s", lookahead ? lookahead : "");
+#ifdef AT2_HAVE_ASR
+  arc_at2_asr_destroy((arc_at2_asr*)m->asr);
+#endif
+  m->asr = NULL;
+  m->asr_tried = 0;
+  return 0;
+}
+
+int arc_at2_set_hindi(arc_at2* m, int on, const arc_at2_hindi_config* c, char* err, size_t err_len) {
+  if (!m) return -1;
+  arc_at2_hindi_free(m->hindi);
+  m->hindi = NULL;
+  if (!on) return 0;
+  arc_at2_hindi_config d;
+  if (!c) {
+    arc_at2_hindi_config_default(&d);
+    d.threads = m->threads;
+    c = &d;
+  }
+  char p[1200];
+  snprintf(p, sizeof p, "%s/hindi", m->dir);
+  m->hindi = arc_at2_hindi_create(p, c, err, err_len);
+  return m->hindi ? 0 : -1;
+}
+
+void arc_at2_keep_trunk(arc_at2* m, int on) {
+  if (m) m->keep_trunk = on;
+}
 
 static int file_exists(const char* p) {
   FILE* f = fopen(p, "rb");
@@ -73,6 +108,7 @@ void arc_at2_destroy(arc_at2* m) {
 #ifdef AT2_HAVE_ASR
   arc_at2_asr_destroy((arc_at2_asr*)m->asr);
 #endif
+  arc_at2_hindi_free(m->hindi);
   arc_at2_list_free(m->list);
   arc_at2_linker_free(m->linker);
   arc_at2_tags_free(m->tags);
@@ -209,8 +245,25 @@ static arc_result* run(arc_at2* m, const float* H, int T, const wtime* ws, int n
     x->label_p = d.label[h] >= 0 ? d.p[h][d.label[h]] : -1.0f;
   }
   R->heads = arc_arena_alloc(A, sizeof(*R->heads) * 2);
+  memset(R->heads, 0, sizeof(*R->heads) * 2);
   R->heads[0].n = k;
   R->heads[0].h = heads;
+  if (m->keep_trunk && to.trunk) {
+    size_t nr = (size_t)(1 + to.T + to.W) * to.D;
+    float* tr = arc_arena_alloc(A, sizeof(float) * nr);
+    memcpy(tr, to.trunk, sizeof(float) * nr);
+    R->heads[0].trunk = tr;
+    R->heads[0].T = to.T;
+    R->heads[0].W = to.W;
+    R->heads[0].D = to.D;
+  }
+  /* Hindi (arc_at2_set_hindi): the trunk's CLS / audio / word rows and the per-word pieces */
+  if (m->hindi && to.trunk && (to.W > 0 || to.T > 0)) {
+    arc_at2_hindi_input in = {.cls = to.trunk, .words = to.W ? to.trunk + (size_t)(1 + to.T) * to.D : NULL,
+                              .n_words = to.W, .pieces = pc, .piece_word = pw, .n_pieces = L,
+                              .audio = to.T ? to.trunk + to.D : NULL, .n_audio = to.T};
+    u->hindi = arc_at2_hindi_translate(m->hindi, &in, 0);
+  }
   /* frame events (not "<none>") */
   if (want_events)
     for (int i = 0; i < d.n_spans; ++i) {
@@ -341,7 +394,7 @@ arc_result* arc_at2_transcribe(arc_at2* m, const float* pcm, size_t n, const arc
     char p[1200], err[512] = "";
     snprintf(p, sizeof p, "%s/asr", m->dir);
     m->asr_tried = 1;
-    m->asr = arc_at2_asr_create(p, NULL, m->threads, err, sizeof err);
+    m->asr = arc_at2_asr_create(p, m->lookahead[0] ? m->lookahead : NULL, m->threads, err, sizeof err);
     if (!m->asr) arc_seterr("%s", err);
   }
   if (!m->asr) return NULL;

@@ -60,6 +60,7 @@ typedef struct {
   int playback;
   char* tagger_json;
   const char* speaker;   /* the diarization turn it overlaps most (in the result's arena), or NULL */
+  char* hindi;           /* Arc Transcriber v2: the utterance in Hindi (malloc'd; arc_at2_hindi_translate), or NULL */
 } arc_utt_build;
 /* frees an utterance build's NFT2 read-outs and its words' (arc_result_finish / streams) */
 void arc_utt_post_free(arc_utt_build* u);
@@ -74,6 +75,8 @@ void arc_arena_free(arc_arena* a);
 typedef struct {
   int n;
   const arc_head* h;   /* in the result's arena */
+  const float* trunk;  /* [1 + T + W, D] the tag trunk's rows after its final norm (arc_at2_keep_trunk), or NULL */
+  int T, W, D;
 } arc_utt_heads_b;
 
 typedef struct {

@@ -243,6 +243,46 @@ build/test_at2_api V2 REF
 Speed (CPU, 4 threads, x86-64 AVX2, a shared 48-core machine under load): the tag layer adds about 10-15 ms per
 second of audio (RTFx ~70-100 on its own; int8 ~8.5 ms); linking costs 1-3 ms per mention for lists of 10-100 entries and ~9 ms for 10,000
 (+ ~8 ms for the string snap); encoding a 10,000-entry list takes ~0.6 s, once.
+## Arc Transcriber v2 Hindi head: `arc_at2_hindi_*`
+
+An utterance-level English -> Hindi translation that reads the model's own states (the per-word ASR pieces and the tag
+trunk's CLS, word and audio states) at the end of each utterance. Two ONNX graphs run on ONNX Runtime (needs `ARC_ORT`):
+the lexical bridge (4 layers, which also computes every decoder layer's cross-attention keys / values once) and one
+decoder step with its self-attention cache (12 layers, d 1024, NLLB-200 target vocabulary pruned to 10,948 ids). The
+generation loop (greedy, or beam 4 with length penalty and no-repeat 3-gram) and the detokeniser are libarc's C.
+
+```bash
+python c/tools/export_at2_hindi.py --ckpt final_tag.pt --pack <hindi pack> --out model/hindi --int8
+make -C c ARC_ORT=/path/to/onnxruntime-linux-x64-1.23.2 build/nft2/test_at2_hindi
+c/build/nft2/test_at2_hindi model/hindi <fixtures>      # fixtures: c/tools/dump_at2_hindi.py
+```
+
+Model folder and graph I/O: [docs/at2_contract.md](docs/at2_contract.md#the-hindi-part-at2-c-hindi).
+
+| | fp32 | int8 (8-bit weights) |
+|---|---|---|
+| `hindi_bridge.onnx` + `hindi_step.onnx` | 317 + 796 MB | 317 + 258 MB |
+| CPU per sentence, 4 threads, greedy / beam 4 (x86, 50 test sentences) | 1.8 / 2.2 s | 0.7 / 1.3 s |
+| chrF++ on the 150-sentence test set, greedy / beam 4 (PyTorch: 54.31 / 54.59) | 54.31 / 54.59 | 54.59 / 54.82 |
+
+fp32 output is identical to PyTorch (ids and text) on 240 reference rows, greedy and beam 4.
+
+### v2 extras (opt-in) and speed
+
+- `arc_at2_set_hindi(m, 1, &cfg, err, n)` loads `<v2>/hindi` and fills `arc_utt_hindi(r, i)` for every final.
+- `arc_at2_keep_trunk(m, 1)` keeps the tag trunk's rows, `[CLS | T audio | W words]` × 512, for `arc_utt_trunk`.
+- `arc_at2_set_lookahead(m, "70,6")` picks the ASR chunking; the default is `asr/config.json`'s.
+- `build/nft2/arc-at2 V2 --manifest set.jsonl [--lookahead 70,6] [--hindi [--int8]]` runs it end to end.
+
+RTFx (audio s / wall s), 4 threads pinned to 4 cores, Threadripper 2970WX (AVX2), 11 reference clips, first one as warm-up:
+
+| | [70,1] fp32 | [70,1] int8 | [70,6] fp32 | [70,6] int8 |
+|---|---|---|---|---|
+| ASR (`test_at2_asr`) | 0.53 | 0.92 | 1.74 | 2.63 |
+| ASR + tags + names (`arc-at2`) | 0.58 | 0.90 | 1.73 | 2.69 |
+| ... + Hindi, beam 4 | 0.48 | 0.78 | 1.14 | 1.81 |
+
+int8 = dynamic-int8 ASR encoder, int8 tags, 8-bit Hindi step graph.
 
 ## Speed and memory
 
@@ -265,6 +305,7 @@ Raspberry Pi numbers: [raspberry-pi/](../raspberry-pi/README.md). Arc Transcribe
 | `src/arc_lm.*` | n-gram LM (ARCLM1 loader, shallow fusion); libc only |
 | `src/arc_nft2*` | Arc Transcriber Space; `arc_nft2_be.h` is its encoder backend interface |
 | `src/arc_at2*` | Arc Transcriber v2: public calls (`arc_at2.c`), tag layer, names linker, SentencePiece BPE |
+| `src/arc_at2_hindi.c` | Arc Transcriber v2 Hindi head (ONNX Runtime graphs, C generation loop and detokeniser) |
 | `src/arc_store.*`, `arc_kernels.c`, `arc_weights.c` | weights, 4-bit kernels (AVX2 / NEON), thread pool |
 | `tools/` | CLI tools and the reference dumpers / comparers used for parity |
 | `tests/` | unit tests and fixtures |

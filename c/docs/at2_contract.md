@@ -112,6 +112,57 @@ Word boundaries: a piece starting with `▁` (U+2581) opens a word; other pieces
 ### For the Hindi part
 - The same `ids` / `words` / spans, and `H` if the bridge needs frames. If the bridge consumes re-tokenised word pieces
   (as the TagLayer does), use `arc_at2_word_pieces` (the tag part's SPM-BPE encoder).
+- **Answer (Hindi part):** the bridge was trained on the **re-tokenised word pieces**, the same stream as the TagLayer's
+  `pieces_for` (each word alone, `text_to_ids(word)`, words truncated to 200, at most 512 pieces), never on the RNNT
+  `ids`. It reads no encoder frames directly: only the trunk's outputs below. Details in "The Hindi part".
+
+## The Hindi part (`at2-c-hindi`)
+
+Owner: the Hindi part. An utterance-level English -> Hindi head, run once at the end of each utterance (opt-in).
+
+### What it reads (per utterance, batch 1)
+
+| input | shape / type | from |
+|---|---|---|
+| `pieces` | [L] i32 | `arc_at2_word_pieces` of each word in order, concatenated (the TagLayer's word-channel input, unpadded) |
+| `piece_word` | [L] i32 | the word index (0-based) of each piece |
+| `cls` | [512] f32 | trunk output row 0 (after the trunk's final LayerNorm) |
+| `words` | [W, 512] f32 | trunk output rows `1 + T .. 1 + T + W` (word states, after the final LayerNorm); W = number of words |
+| `audio` | [T, 512] f32 | trunk output rows `1 .. 1 + T` (audio states, after the final LayerNorm); audio path only. T = the frames the TagLayer got as `enc`; the parity refs use `H[:T_audio]` (the utterance's frames, without the 0.5 s tail pad), as the PyTorch evaluation's `enc_len` |
+
+In PyTorch terms: `h = TagLayer(enc=H^T, enc_len=T, pieces=P, piece_word=PW, n_words=W)` and the Hindi head reads
+`h["cls"], h["words"], h["audio"], h["pieces"], h["piece_word"]`. **Request to the tag part:** expose these three trunk
+tensors (post final-norm, before any head) from the C trunk, e.g. `arc_at2_trunk_out {cls, audio[T], words[W]}`, with the
+pieces / piece_word it used. Text path (typed or gold text): no audio (`n_audio = 0`).
+
+### Model folder (`hindi/`, not in git; `c/tools/export_at2_hindi.py`)
+
+```
+hindi/
+  hindi_bridge.onnx        cls [1,512], words [1,W,512], pieces [1,L] i64, piece_word [1,L] i64 (-1 = pad),
+                           audio [1,T,512], audio_mask [1,T] bool
+                           -> mem_k, mem_v [12,1,16,M,64] (every decoder layer's cross-attention K/V), mem_bias [1,M]
+                           M = L + 1 + ceil(T/4)   (piece slots, CLS, audio pooled x4)
+  hindi_step.onnx          ids [N,1] i64, t [1] i64, self_k, self_v [12,N,16,P,64] (P = 0 at the first step),
+                           mem_k, mem_v, mem_bias (batch 1, broadcast over the N beams)
+                           -> logp [N,10948] (log-softmax), self_k_out, self_v_out [12,N,16,P+1,64]
+  hindi_step.int8.onnx     the step with 8-bit weights (weight-only MatMulNBits, blocks of 32)
+  hindi_vocab.json         pruned target id -> NLLB-200 piece (10,948), special ids, the NLLB id of each
+  hindi_config.json        dims, special ids (BOS 0, PAD 1, EOS 2, UNK 3, hin_Deva 4), decoding defaults
+```
+
+### Decoding (libarc C = `c/tools/at2_hindi_ort.py` = the PyTorch head)
+
+Position 0 = EOS (cache prime), position 1 = `hin_Deva` (forced), then greedy or beam 4: PAD and BOS banned; the length
+cap `min(3 * max(n_words, 4) + 10, 160)` forces EOS; finished beams extend with PAD at no cost; no-repeat 3-gram over the
+emitted tokens; beam pick = score / length^1 (EOS counted). Text: NLLB pieces joined, `U+2581` -> space, whitespace
+runs collapsed, trimmed (`hin_Deva` and other special ids skipped).
+
+### API
+
+`arc_at2_hindi_create / _translate / _translate_ids / _decode / _free` (arc.h). The at2 engine, when a Hindi model folder
+is configured, calls `arc_at2_hindi_translate` at each final utterance and stores the text in
+`arc_utt_build.hindi`; `arc_utt_hindi(result, i)` returns it (NULL when not configured).
 
 ## Reference set and dumps
 

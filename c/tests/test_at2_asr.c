@@ -4,7 +4,7 @@
  * (relative to the manifest), ref; REF_DIR: tools/dump_at2_asr.py's output for that lookahead (asr_ref.jsonl,
  * <uid>.npz with mel and H). Per clip: log-mel and encoder output max abs diff and cosine, greedy pieces and transcript
  * identical or not; then WER of both against the manifest's ref (lower case, letters / digits / apostrophes), and the
- * RTFx of libarc (audio seconds / wall seconds of arc_at2_asr_run). Exit 0 when every clip's pieces are identical
+ * RTFx of libarc (audio seconds / wall seconds of arc_at2_asr_run, the first clip not counted). Exit 0 when every clip's pieces are identical
  * (--wer-only: no reference dumps; just the transcripts, WER and RTFx).
  * Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see LICENSE. */
 #define _POSIX_C_SOURCE 200809L
@@ -157,8 +157,10 @@ int main(int argc, char** argv) {
       return 1;
     }
     n_clip++;
-    audio_s += n / 16000.0;
-    run_s += dt;
+    if (n_clip > 1) {   /* the first clip = warm-up (ONNX Runtime first-run costs), not in the RTFx */
+      audio_s += n / 16000.0;
+      run_s += dt;
+    }
     const char* gold = arc_json_str(arc_json_get(row, "ref"), "");
     wer_add(gold, h->text, &e_c, &nw);
     if (wer_only) {
