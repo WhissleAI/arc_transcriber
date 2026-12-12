@@ -3,7 +3,7 @@
 What the ASR part of libarc gives the tag part and the Hindi part. Owner: the ASR part (`at2-c-asr`). If you need a
 change, say so on the `at2-c` branch and it will be made here first, then in code.
 
-Status: v1. Shapes are fixed by the checkpoint; the C names are the planned ones and may still be renamed, but the
+Status: v1.1 (tokenizer: SPM-BPE, owned by the tag part). Shapes are fixed by the checkpoint; the C names are the planned ones and may still be renamed, but the
 data will not change.
 
 ## Model
@@ -98,12 +98,14 @@ Word boundaries: a piece starting with `▁` (U+2581) opens a word; other pieces
   on the reference set so you can judge. libarc only computes the streamed `H`.
 - `pieces` for the word channel are **not** the RNNT pieces: the TagLayer's `pieces_for` tokenises each word alone with the
   ASR SentencePiece (`text_to_ids(word)`), pad id = `n_tok` (1024). Usually identical to `ids[p0:p1]`, not always.
-  libarc will expose `arc_at2_word_pieces(asr, word, out, cap)` (SentencePiece encode with `tokenizer.model` scores,
-  the same unigram Viterbi libarc uses for nft2) so the tag part need not ship its own tokenizer.
+  The tokenizer is SentencePiece **BPE** (nmt_nfkc, add_dummy_prefix, no byte fallback), not unigram, so nft2's
+  unigram Viterbi does not apply. The tag part owns an exact SPM-BPE word encoder in C (`c/src/arc_at2_spm.c`,
+  verified against sentencepiece); libarc's `arc_at2_word_pieces(asr, word, out, cap)` calls it, so there is one
+  tokenizer implementation.
 
 ### For the Hindi part
 - The same `ids` / `words` / spans, and `H` if the bridge needs frames. If the bridge consumes re-tokenised word pieces
-  (as the TagLayer does), use `arc_at2_word_pieces`.
+  (as the TagLayer does), use `arc_at2_word_pieces` (the tag part's SPM-BPE encoder).
 
 ## Reference set and dumps
 
