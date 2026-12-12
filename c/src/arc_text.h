@@ -35,6 +35,7 @@ char* arc_loopfix(const char* text, int K);
 typedef struct {
   int tag;      /* tag id 32600.. (see arc_tag_name) */
   int a, b;
+  const char* name;   /* a tag by name (v2 labels, owned elsewhere), in place of tag; NULL: none */
 } arc_span;
 
 /* Words and tag spans in decoded ids (tagdec.readout). words: malloc'd array of malloc'd strings. */

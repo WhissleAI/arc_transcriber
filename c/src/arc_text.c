@@ -332,7 +332,7 @@ int arc_readout(const arc_tok* t, const int* ids, int n, char*** words_out, int*
     int id = ids[i];
     if (arc_tag_name(id)) {
       FLUSH();
-      if (open_tag >= 0 && nw > open_w) spans[ns++] = (arc_span){open_tag, open_w, nw};
+      if (open_tag >= 0 && nw > open_w) spans[ns++] = (arc_span){open_tag, open_w, nw, NULL};
       open_tag = -1;
       if (id != END_ID) {
         open_tag = id;
@@ -347,7 +347,7 @@ int arc_readout(const arc_tok* t, const int* ids, int n, char*** words_out, int*
   }
   FLUSH();
 #undef FLUSH
-  if (open_tag >= 0 && nw > open_w) spans[ns++] = (arc_span){open_tag, open_w, nw};
+  if (open_tag >= 0 && nw > open_w) spans[ns++] = (arc_span){open_tag, open_w, nw, NULL};
   /* drop empty words, remap spans */
   int* mp = arc_malloc(sizeof(int) * (size_t)(nw + 1));
   int n2 = 0;
@@ -368,7 +368,7 @@ int arc_readout(const arc_tok* t, const int* ids, int n, char*** words_out, int*
         if (lo < 0) lo = mp[j];
         hi = mp[j];
       }
-    if (lo >= 0) spans[ns2++] = (arc_span){spans[k].tag, lo, hi + 1};
+    if (lo >= 0) spans[ns2++] = (arc_span){spans[k].tag, lo, hi + 1, NULL};
   }
   arc_free(mp);
   arc_free(cur);
@@ -468,7 +468,7 @@ int arc_map_spans(char** src, int ns, const arc_span* spans, int nsp, char** dst
           if (lo < 0 || m[j] < lo) lo = m[j];
           if (m[j] > hi) hi = m[j];
         }
-      if (lo >= 0) out[no++] = (arc_span){spans[s].tag, lo, hi + 1};
+      if (lo >= 0) out[no++] = (arc_span){spans[s].tag, lo, hi + 1, NULL};
     }
     arc_free(q);
     arc_free(bl);

@@ -68,6 +68,7 @@ typedef struct {
   const arc_speaker_turn* turns;
   int n_turns;
   const char** utt_speaker;   /* parallel to r.utts */
+  const arc_utt_heads_b* heads;   /* Arc Transcriber v2, parallel to r.utts, or NULL */
 } result_full;
 
 arc_result_build* arc_result_new(int n_utts) {
@@ -104,7 +105,7 @@ static arc_word* pack_words(arc_arena* a, const arc_wordb* w, int n) {
     o[k].text = arc_arena_strdup(a, w[k].w);
     o[k].start = (float)w[k].start;
     o[k].end = (float)w[k].end;
-    o[k].tag = w[k].tag >= 0 ? arc_tag_name(w[k].tag) : NULL;
+    o[k].tag = w[k].tag_name ? arc_arena_strdup(a, w[k].tag_name) : w[k].tag >= 0 ? arc_tag_name(w[k].tag) : NULL;
     o[k].tag_begin = w[k].tag_begin;
     o[k].conf = w[k].has_conf ? w[k].conf : -1.0f;
     o[k].disfl = w[k].disfl;
@@ -165,7 +166,7 @@ arc_result* arc_result_finish(arc_result_build* b, float audio_s, float wall_ms)
     o->n_tags = u->n_spans;
     for (int s = 0; s < u->n_spans; ++s) {
       arc_tag* t = &tags[s];
-      t->tag = arc_tag_name(u->spans[s].tag);
+      t->tag = u->spans[s].name ? arc_arena_strdup(a, u->spans[s].name) : arc_tag_name(u->spans[s].tag);
       t->word_begin = u->spans[s].a;
       t->word_end = u->spans[s].b;
       size_t len = 1;
@@ -243,6 +244,7 @@ arc_result* arc_result_finish(arc_result_build* b, float audio_s, float wall_ms)
   full->n_speakers = b->n_speakers;
   full->turns = b->turns;
   full->n_turns = b->n_turns;
+  full->heads = b->heads;
   full->utt_speaker = arc_arena_alloc(a, sizeof(char*) * (size_t)(b->n + 1));
   for (int i = 0; i < b->n; ++i) full->utt_speaker[i] = b->u[i].speaker;
   arc_free(b->u);
@@ -275,6 +277,8 @@ const char* arc_utt_speaker(const arc_result* r, int i) {
   const result_full* f = (const result_full*)r;
   return f->utt_speaker ? f->utt_speaker[i] : NULL;
 }
+
+const arc_utt_heads_b* arc_result_heads(const arc_result* r) { return r ? ((const result_full*)r)->heads : NULL; }
 
 void arc_result_free(arc_result* r) {
   if (r) arc_arena_free(((result_full*)r)->a);
