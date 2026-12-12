@@ -178,8 +178,8 @@ function stats(s) {
 function setConn(cls, text) { const c = $('conn'); c.className = `pill ${cls}`; c.textContent = text; }
 
 // ---------------------------------------------------------------- connection and sources
-function connect(kind) {
-  stopAll();
+function connect(kind, keepSource) {
+  if (keepSource) { if (ws) { const w = ws; ws = null; w.close(); } } else stopAll();
   source = kind;
   sent = []; samplesSent = 0;
   $('first').dataset.utt = '';
@@ -191,7 +191,7 @@ function connect(kind) {
   ws.onmessage = onMessage;
   const me = ws;
   ws.onclose = () => {
-    if (ws !== me) return;   // an older session closing after a reconnect
+    if (ws && ws !== me) return;   // an older session closing after a reconnect
     setConn('off', 'disconnected');
     stopSource();
     ws = null;
@@ -210,15 +210,8 @@ function sendPcm(buf) {
 }
 async function startSource() {
   if (source === 'mic') {
-    try {
-      micStream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    } catch (e) {
-      setConn('off', 'no microphone permission');
-      ws.close();
-      return;
-    }
-    audioCtx = new AudioContext();
-    await audioCtx.audioWorklet.addModule('worklet.js');
+    if (!micStream || !audioCtx) { ws.close(); return; }
+    if (worklet) return;   // a settings change: the same capture feeds the new session
     const src = audioCtx.createMediaStreamSource(micStream);
     worklet = new AudioWorkletNode(audioCtx, 'pcm16-capture');
     worklet.port.onmessage = (e) => sendPcm(e.data);
@@ -292,14 +285,31 @@ function useNames(text) {
 }
 
 // ---------------------------------------------------------------- wiring
-$('mic').onclick = () => (source === 'mic' && ws ? stopAll() : connect('mic'));
+// the audio context is made inside the click (browsers start it suspended otherwise), the mic asked for before the
+// session opens; the permission prompt is the browser's own
+$('mic').onclick = async () => {
+  if (source === 'mic' && ws) return stopAll();
+  stopAll();
+  try {
+    audioCtx = new AudioContext();
+    const ready = audioCtx.audioWorklet.addModule('worklet.js');
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    await ready;
+    await audioCtx.resume();
+  } catch (e) {
+    stopSource();
+    setConn('off', e && e.name === 'NotAllowedError' ? 'microphone permission denied' : `no microphone (${e && e.message})`);
+    return;
+  }
+  connect('mic', true);
+};
 $('play').onclick = () => (source === 'sample' && ws ? stopAll() : connect('sample'));
 $('namesFile').onchange = async (e) => { const f = e.target.files[0]; if (f) useNames(await f.text()); };
 $('namesEdit').onclick = () => ($('namesBox').hidden = !$('namesBox').hidden);
 $('namesApply').onclick = () => useNames($('namesText').value);
 $('tox').onchange = () => rerender();
 $('clear').onclick = () => { $('utts').innerHTML = ''; lat = []; tagMs = []; $('empty').hidden = false; };
-for (const id of ['chunk', 'hindi', 'endpoint']) $(id).onchange = () => { if (ws && source) connect(source); };
+for (const id of ['chunk', 'hindi', 'endpoint']) $(id).onchange = () => { if (ws && source) connect(source, source === 'mic'); };
 fetch('/samples/').then((r) => r.json()).then((list) => {
   const wavs = list.filter((f) => f.endsWith('.wav'));
   $('sample').innerHTML = wavs.map((f) => `<option>${esc(f)}</option>`).join('') || '<option value="">(none)</option>';
