@@ -28,7 +28,10 @@ HEADS = [  # (name, kind, vocab key or None)
     ("ta_rate", "cls", "ta_rate"), ("ta_pitch", "cls", "ta_pitch"), ("ta_styles", "soft_mb", None), ("role", "cls", "role"),
     ("gender", "cls", "gender"), ("syn", "bin", None), ("n_spk", "cls", None), ("overlap", "bin", None), ("ovl_speech", "bin", None),
     ("pausing", "cls", "pausing"), ("vm", "reg", None), ("events", "frame", "events"), ("ast", "sec", None), ("splice", "fbin", None),
-    ("chg", "fbin", None)]
+    ("chg", "fbin", None),
+    # [stage 3] utterance safety heads (multi-label sigmoid); labels from the checkpoint vocab
+    ("usafe", "mbin", "usafe"), ("uchild", "mbin", "uchild")]
+NOT_YET = "<not_yet>"   # [stage 3] prefix-training class appended to utterance cls heads ("hold the read-out")
 FIXED = {"emo": ["neutral", "happy", "angry", "sad", "surprised"], "dim": ["arousal", "dominance", "valence"],
          "tone": ["speed", "pitch", "volume"], "ta_styles": ["whisper", "shout", "laughing_speech", "crying_speech", "singing_speech"],
          "vm": ["wps", "wps_voiced", "voiced_frac", "n_pause", "pause_mean_s", "pause_max_s", "pause_frac", "f0_mean_hz", "f0_sd_hz",
@@ -67,6 +70,8 @@ def main():
     ap.add_argument("--int8", action="store_true", help="tag layer matrices as int8 (per-row symmetric scale; libarc's packed layout)")
     ap.add_argument("--t-link", type=float, default=0.5)
     ap.add_argument("--t-nil", type=float, default=0.5)
+    ap.add_argument("--keep-not-yet", action="store_true",
+                    help="stage 3: keep the NOT_YET row of cls heads (default: dropped, so finals never read '<not_yet>'; libarc has no hold rule yet)")
     a = ap.parse_args()
     import torch
     ck = torch.load(a.tag, map_location="cpu", weights_only=False)
@@ -74,12 +79,25 @@ def main():
     sd = {k: v.float().numpy() for k, v in ck["tag"].items()}
     hd, voc, zst = ck["head_dims"], ck["vocab"], ck["zstats"]
     heads = []
+    dropped_ny = []
+    extra = [k[len("heads."):-len(".weight")] for k in sd if k.startswith("heads.") and k.endswith(".weight")]
+    unknown = sorted(set(extra) - {h for h, _, _ in HEADS})
+    assert not unknown, f"heads in the checkpoint the exporter does not know: {unknown}"
     for name, kind, vk in HEADS:
         if f"heads.{name}.weight" not in sd:
             continue
         n = int(sd[f"heads.{name}.weight"].shape[0])
         assert n == hd[name], (name, n, hd[name])
         labs = list(voc.get(vk, [])) if vk else list(FIXED.get(name, []))
+        if kind == "cls" and NOT_YET in labs[:n] and not a.keep_not_yet:
+            j = labs.index(NOT_YET)
+            for suf in ("weight", "bias"):
+                k_ = f"heads.{name}.{suf}"
+                if k_ in sd:
+                    sd[k_] = np.delete(sd[k_], j, axis=0)
+            labs = labs[:j] + labs[j + 1:]
+            n -= 1
+            dropped_ny.append(name)
         labs = (labs + [str(i) for i in range(len(labs), n)])[:n]
         h = dict(name=name, kind=kind, n=n, labels=labs)
         if kind == "reg":
@@ -111,7 +129,7 @@ def main():
     meta = dict(format="arc-at2-tags", version=1, step=ck.get("step"),
                 tag=dict(n_tok=cfg["n_tok"], d_enc=cfg["d_enc"], d=cfg["d"], n_layers=cfg["n_layers"], heads=cfg["heads"],
                          wc_layers=cfg["wc_layers"], ff=4 * cfg["d"], max_pieces=512, max_words=1024, frame_s=0.08, ln_eps=1e-5),
-                heads=heads, linker=dict(ck["linker_cfg"], t_link=a.t_link, t_nil=a.t_nil, kinds=KINDS, kind_alias=KIND_ALIAS,
+                heads=heads, not_yet_dropped=dropped_ny, linker=dict(ck["linker_cfg"], t_link=a.t_link, t_nil=a.t_nil, kinds=KINDS, kind_alias=KIND_ALIAS,
                                          bag_dtype="F16" if a.bag_f16 else "F32"),
                 sources=dict(asr="nemotron-speech-streaming-en-0.6b fine-tuned (Arc Transcriber v2 release checkpoint)",
                              tokenizer="the ASR model's SentencePiece BPE, 1024 pieces"))
