@@ -2,7 +2,7 @@
  * Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see LICENSE. */
 #include "arc_text.h"
 
-#include <ctype.h>
+#include "arc_ctype.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -167,10 +167,10 @@ int arc_split_words(const char* text, char*** out) {
   char** w = arc_malloc(sizeof(char*) * (size_t)cap);
   const char* p = text;
   while (w && *p) {
-    while (*p && isspace((unsigned char)*p)) p++;
+    while (*p && arc_isspace((unsigned char)*p)) p++;
     if (!*p) break;
     const char* q = p;
-    while (*q && !isspace((unsigned char)*q)) q++;
+    while (*q && !arc_isspace((unsigned char)*q)) q++;
     if (n == cap) {
       char** nw = arc_malloc(sizeof(char*) * (size_t)cap * 2);
       memcpy(nw, w, sizeof(char*) * (size_t)n);
@@ -208,7 +208,7 @@ static char* lkey(const char* w) {
         continue;
       }
       k[j++] = (char)c;
-    } else if (isalnum(c) || c == '_' || c == '\'') k[j++] = (char)tolower(c);
+    } else if (arc_isalnum(c) || c == '_' || c == '\'') k[j++] = (char)arc_tolower(c);
   }
   k[j] = 0;
   return k;
@@ -669,19 +669,19 @@ char* arc_norm_prev(const char* text) {
       memcpy(a + k, " and ", 5);
       k += 5;
       i++;
-    } else if (isdigit((unsigned char)c)) {
+    } else if (arc_isdigit((unsigned char)c)) {
       char num[128];
       size_t m = 0;
       while (i < n && m < 100) {
-        if (isdigit((unsigned char)text[i])) num[m++] = text[i++];
-        else if (text[i] == ',' && i + 3 < n + 1 && isdigit((unsigned char)text[i + 1]) && i + 3 < n &&
-                 isdigit((unsigned char)text[i + 2]) && isdigit((unsigned char)text[i + 3]))
+        if (arc_isdigit((unsigned char)text[i])) num[m++] = text[i++];
+        else if (text[i] == ',' && i + 3 < n + 1 && arc_isdigit((unsigned char)text[i + 1]) && i + 3 < n &&
+                 arc_isdigit((unsigned char)text[i + 2]) && arc_isdigit((unsigned char)text[i + 3]))
           i++;   /* (?<=\d),(?=\d{3}) */
         else break;
       }
-      if (i + 1 < n && text[i] == '.' && isdigit((unsigned char)text[i + 1])) {
+      if (i + 1 < n && text[i] == '.' && arc_isdigit((unsigned char)text[i + 1])) {
         num[m++] = text[i++];
-        while (i < n && isdigit((unsigned char)text[i]) && m < 120) num[m++] = text[i++];
+        while (i < n && arc_isdigit((unsigned char)text[i]) && m < 120) num[m++] = text[i++];
       }
       num[m] = 0;
       char* w = arc_num2words(num);
@@ -695,7 +695,7 @@ char* arc_norm_prev(const char* text) {
       a[k++] = '\'';
       i += 3;
     } else {
-      a[k++] = (char)tolower((unsigned char)c);
+      a[k++] = (char)arc_tolower((unsigned char)c);
       i++;
     }
   }

@@ -5,7 +5,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "arc_at2_hnum.h"
 
-#include <ctype.h>
+#include "arc_ctype.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -48,7 +48,7 @@ static int is_ordinal(const char* w) {
 }
 
 /* Python's \w on the bytes we see: ASCII letters, digits, '_', and any non-ASCII byte (letters of other scripts) */
-static int is_w(unsigned char c) { return isalnum(c) || c == '_' || c >= 0x80; }
+static int is_w(unsigned char c) { return arc_isalnum(c) || c == '_' || c >= 0x80; }
 
 /* _core: (lead non-word chars, core, tail non-word chars); the core keeps inner punctuation */
 static void core_of(const char* w, size_t* lead, size_t* core, size_t* tail) {
@@ -62,7 +62,7 @@ static void core_of(const char* w, size_t* lead, size_t* core, size_t* tail) {
 
 static char* lower_dup(const char* s, size_t n) {
   char* o = arc_malloc(n + 1);
-  for (size_t i = 0; i < n; ++i) o[i] = (char)tolower((unsigned char)s[i]);
+  for (size_t i = 0; i < n; ++i) o[i] = (char)arc_tolower((unsigned char)s[i]);
   o[n] = 0;
   return o;
 }

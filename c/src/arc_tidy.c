@@ -4,7 +4,7 @@
 
 #include "arc_date.h"
 
-#include <ctype.h>
+#include "arc_ctype.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -36,7 +36,7 @@ static int cp_at(const char* s, int* len) {
 /* Python's \w, for the characters transcripts hold: ASCII letters, digits, '_', and letters beyond ASCII (not
  * Latin-1 punctuation or symbols, general punctuation, or currency signs) */
 static int is_word(int c) {
-  if (c < 0x80) return isalnum(c) || c == '_';
+  if (c < 0x80) return arc_isalnum(c) || c == '_';
   if (c < 0xC0) return c == 0xAA || c == 0xB5 || c == 0xBA || c == 0xB2 || c == 0xB3 || c == 0xB9 || c == 0xBC || c == 0xBD || c == 0xBE;
   if (c == 0xD7 || c == 0xF7) return 0;
   if (c >= 0x2000 && c <= 0x206F) return 0;   /* general punctuation */
@@ -50,9 +50,9 @@ static int tail_keep(int c) { return is_word(c) || c == '%' || c == '\''; }
 
 void arc_clean_word(const char* w, char* out) {
   /* str(t).strip() first */
-  while (*w && isspace((unsigned char)*w)) w++;
+  while (*w && arc_isspace((unsigned char)*w)) w++;
   size_t n = strlen(w);
-  while (n && isspace((unsigned char)w[n - 1])) n--;
+  while (n && arc_isspace((unsigned char)w[n - 1])) n--;
   /* leading */
   size_t a = 0;
   while (a < n) {
@@ -97,7 +97,7 @@ char* arc_clean_text(const char* t) {
 }
 
 static void lower(char* s) {
-  for (; *s; ++s) *s = (char)tolower((unsigned char)*s);
+  for (; *s; ++s) *s = (char)arc_tolower((unsigned char)*s);
 }
 
 static const char* NUMWORDS[] = {"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
@@ -137,7 +137,7 @@ int arc_numeric_word(const char* w) {
   else if (in_list(c, NUMWORDS) || in_list(c, ORDINALS)) r = 1;
   else {
     for (const char* p = c; *p && !r; ++p)
-      if (isdigit((unsigned char)*p)) r = 1;   /* any digit (covers \d[\d,.:-]* too) */
+      if (arc_isdigit((unsigned char)*p)) r = 1;   /* any digit (covers \d[\d,.:-]* too) */
     for (int k = 0; !r && TENS[k]; ++k) {   /* (twenty|...|ninety)-\w+ */
       size_t l = strlen(TENS[k]);
       if (!strncmp(c, TENS[k], l) && c[l] == '-' && c[l + 1]) {
@@ -161,10 +161,10 @@ int arc_split_words_tidy(const char* t, char*** out) {
   char** w = arc_malloc(sizeof(char*) * (size_t)cap);
   const char* p = t ? t : "";
   while (*p) {
-    while (*p && isspace((unsigned char)*p)) p++;
+    while (*p && arc_isspace((unsigned char)*p)) p++;
     if (!*p) break;
     const char* q = p;
-    while (*q && !isspace((unsigned char)*q)) q++;
+    while (*q && !arc_isspace((unsigned char)*q)) q++;
     if (n == cap) {
       char** nw = arc_malloc(sizeof(char*) * (size_t)cap * 2);
       memcpy(nw, w, sizeof(char*) * (size_t)n);
@@ -241,7 +241,7 @@ int arc_keep_number(int has_value, const char* heard) {
 static int capital(const char* w) {
   char* c = arc_malloc(strlen(w) + 1);
   arc_clean_word(w, c);
-  int r = c[0] && isupper((unsigned char)c[0]);
+  int r = c[0] && arc_isupper((unsigned char)c[0]);
   arc_free(c);
   return r;
 }
@@ -291,7 +291,7 @@ static void spoken_add(const char* c, char*** e, int* ne, int* cap) {
   size_t L = strlen(c);
   long n = -1;
   int dig = L > 0;
-  for (size_t i = 0; i < L; ++i) dig &= isdigit((unsigned char)c[i]) != 0;
+  for (size_t i = 0; i < L; ++i) dig &= arc_isdigit((unsigned char)c[i]) != 0;
   if (dig) {
     if (L > 9) return;
     n = strtol(c, NULL, 10);
@@ -534,7 +534,7 @@ static int num_tok(const char* c, char*** e, int* ne) {
   *ne = 0;
   size_t L = strlen(c);
   int dig = L > 0 && L <= 9;
-  for (size_t i = 0; i < L && dig; ++i) dig = isdigit((unsigned char)c[i]) != 0;
+  for (size_t i = 0; i < L && dig; ++i) dig = arc_isdigit((unsigned char)c[i]) != 0;
   int rom = 0;
   if (!dig && L >= 2) {
     char** t = NULL;
