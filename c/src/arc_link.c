@@ -4,7 +4,7 @@
  * extend_number). Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see LICENSE. */
 #include "arc_link.h"
 
-#include <ctype.h>
+#include "arc_ctype.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -179,7 +179,7 @@ static void name_embed(const arc_link* l, const char* text, int keep_tail, int k
   size_t k = 0;
   int sp = 0;
   for (const char* p = text; *p; ++p) {
-    if (isspace((unsigned char)*p)) {
+    if (arc_isspace((unsigned char)*p)) {
       sp = k > 0;
       continue;
     }
@@ -337,9 +337,9 @@ void arc_wstore_init(arc_wstore* ws, const arc_result_build* R) {
     for (int j = 0; j < R->u[i].n_aw; ++j) {
       const arc_wordb* a = &R->u[i].aw[j];
       const char* p = a->w;
-      while (*p && isspace((unsigned char)*p)) p++;
+      while (*p && arc_isspace((unsigned char)*p)) p++;
       size_t len = strlen(p);
-      while (len && isspace((unsigned char)p[len - 1])) len--;
+      while (len && arc_isspace((unsigned char)p[len - 1])) len--;
       if (!len) continue;
       arc_wsword* w = &o[k].w;
       w->w = arc_malloc(len + 1);
@@ -391,7 +391,7 @@ static char* heard_tail(const arc_wstore* W, int f) {
     const arc_wsword* w = &W->w[idx[q]];
     if (w->f1 + lag < t0) continue;
     for (const char* p = w->w; *p; ++p) {
-      if (isspace((unsigned char)*p)) {
+      if (arc_isspace((unsigned char)*p)) {
         sp = o > 0;
         continue;
       }
@@ -815,7 +815,7 @@ static void lower_strip(const char* t, char* out, size_t cap) {   /* t.strip(".,
   while (a < b && strchr(".,!?'\"", t[a])) a++;
   while (b > a && strchr(".,!?'\"", t[b - 1])) b--;
   size_t k = 0;
-  for (size_t i = a; i < b && k + 1 < cap; ++i) out[k++] = (char)tolower((unsigned char)t[i]);
+  for (size_t i = a; i < b && k + 1 < cap; ++i) out[k++] = (char)arc_tolower((unsigned char)t[i]);
   out[k] = 0;
 }
 
@@ -839,7 +839,7 @@ static void generic_guard(name_rec* r, const char* span_text) {
   for (int i = 0; i < ne && sub; ++i) {
     char w[128];
     size_t k = 0;
-    for (const char* c = ent[i]; *c && k + 1 < sizeof w; ++c) w[k++] = (char)tolower((unsigned char)*c);
+    for (const char* c = ent[i]; *c && k + 1 < sizeof w; ++c) w[k++] = (char)arc_tolower((unsigned char)*c);
     w[k] = 0;
     int found = 0;
     for (int j = 0; j < nk && !found; ++j) found = !strcmp(w, kw[j]);
@@ -1219,10 +1219,10 @@ static void extend_number(run_ctx* x, num_rec* r, const arc_result_build* R) {
     if (!arc_numeric_word(prev) || !(Wd[i]->start - Wd[i - 1]->end < 0.6)) break;
     char cw[256];
     arc_clean_word(Wd[i]->w, cw);
-    for (char* p = cw; *p; ++p) *p = (char)tolower((unsigned char)*p);
+    for (char* p = cw; *p; ++p) *p = (char)arc_tolower((unsigned char)*p);
     if (!in_set(cw, GROW)) break;
     size_t pl = strlen(prev);
-    while (pl && isspace((unsigned char)prev[pl - 1])) pl--;
+    while (pl && arc_isspace((unsigned char)prev[pl - 1])) pl--;
     if (pl && strchr(".,?!", prev[pl - 1])) break;
     i--;
     grew = 1;
