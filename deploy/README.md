@@ -117,6 +117,17 @@ node deploy/demo/stream_wav.mjs examples/example_synth.wav --url ws://127.0.0.1:
   translation replaces both. `hindi=off`.
 - **Names**: `session.update` `{"session": {"names": [...]}}` (strings or `{name, kind, aliases}`), or `?names=`.
   Entity spans are linked to the list (`names[].entity`, `state`, `via`).
+- **Speaker focus** (Speechmatics calls theirs Speaker Lock): `speaker_focus=main` keeps the dominant talker and
+  quiets a quieter one in the background (a TV, a second person in the room). `speaker_focus_action=ignore` (default)
+  gates the audio before the ASR, so the background talker's words are not transcribed; `retain` leaves the audio and
+  marks each word `focus: "main" | "background"`. `off` (default) changes nothing. Per request, as a realtime query
+  parameter, or mid-session: `session.update` `{"session": {"speaker_focus": "main", "speaker_focus_action": "retain"}}`.
+  It is a level gate (frames more than `speaker_focus_margin_db`, 12, under the main talker's level), not speaker
+  identity: the v2 model has no speaker embedding or diarization yet. It drops the other talker's words where the
+  main talker is silent, not words said over the main talker; live it is causal (a talker heard before the main one
+  is not gated). `speaker_focus=enrolled` (a caller voiceprint) is not available yet. Experimental: on AN4 with a
+  second talker 8 dB under it lifts alphanumeric exact match 24.8% -> 28.2% but costs 1.2 points on the clean clips
+  and 0.4 WER points on public audio ([c/docs/speaker_focus.md](../c/docs/speaker_focus.md)), so it is off by default.
 - **Batch** (`POST /v1/audio/transcriptions`, `json` / `text` / `verbose_json`): the file goes through the same
   stream, so long clips come back as several segments with the same v2 fields.
 - Threads: `ARC_THREADS` / `--threads`; on Apple silicon the default is the performance cores. `ARC_WORKERS`

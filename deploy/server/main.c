@@ -210,7 +210,8 @@ static void add_query_opts(const http_req* r, cJSON* o) {
                             "sample_rate", "channels", "partials", "frames", "delay_ms", "lm_weight",
                             /* Arc Transcriber v2 */ "lookahead", "hindi", "hindi_every", "hindi_beam", "endpoint_ms", "live_tags",
                             "partial_tags_ms", "calibrated", "partial_tags_raw", "hold_margin", "hold_updates", "commit_s",
-                            "utt_min_words", "utt_pause_s", "first_show", NULL};
+                            "utt_min_words", "utt_pause_s", "first_show", "speaker_focus", "speaker_focus_action",
+                            "speaker_focus_margin_db", NULL};
   char v[4096];
   for (int i = 0; K[i]; ++i)
     if (http_query(r, K[i], v, sizeof v)) opt_set_str(o, K[i], v);
@@ -801,6 +802,79 @@ static const char* at2_lookahead(const char* v) {
   return NULL;
 }
 
+/* Speaker focus (v2; arc.h "Speaker focus"): speaker_focus off (default: nothing changes) | main (keep the dominant
+ * talker); speaker_focus_action ignore (default: the audio is gated before the ASR, so the background talker's words
+ * are not transcribed) | retain (the audio is left as is and each final word carries focus: "main" | "background");
+ * speaker_focus_margin_db overrides the gate's margin. */
+typedef struct {
+  int on;       /* 0 off, 1 main */
+  int retain;   /* 1 retain, 0 ignore */
+  float margin_db;
+} focus_opt;
+
+/* 0 and *f on success (an absent option leaves *f as it is); -1 and a message */
+static int focus_parse(const cJSON* o, focus_opt* f, char* err, size_t el) {
+  const char* m = opt_str(o, "speaker_focus");
+  const cJSON* mv = cJSON_GetObjectItemCaseSensitive(o, "speaker_focus");
+  if (cJSON_IsBool(mv)) m = cJSON_IsTrue(mv) ? "main" : "off";
+  if (m && *m) {
+    if (!strcmp(m, "off") || !strcmp(m, "false") || !strcmp(m, "0")) f->on = 0;
+    else if (!strcmp(m, "main")) f->on = 1;
+    else if (!strcmp(m, "enrolled")) {
+      snprintf(err, el, "speaker_focus=enrolled (a caller voiceprint) is not available yet: off | main");
+      return -1;
+    } else {
+      snprintf(err, el, "speaker_focus: off | main");
+      return -1;
+    }
+  }
+  const char* a = opt_str(o, "speaker_focus_action");
+  if (a && *a) {
+    if (!strcmp(a, "ignore")) f->retain = 0;
+    else if (!strcmp(a, "retain")) f->retain = 1;
+    else {
+      snprintf(err, el, "speaker_focus_action: ignore | retain");
+      return -1;
+    }
+  }
+  float mg = opt_float(o, "speaker_focus_margin_db", f->margin_db);
+  if (!(mg >= 0 && mg <= 60)) {
+    snprintf(err, el, "speaker_focus_margin_db: 0-60 (0 = default)");
+    return -1;
+  }
+  f->margin_db = mg;
+  return 0;
+}
+
+static arc_focus* focus_new(const focus_opt* f) {
+  arc_focus_config c;
+  arc_focus_config_default(&c);
+  if (f->margin_db > 0) c.margin_db = f->margin_db;
+  return arc_focus_new(&c);
+}
+
+static void focus_json(cJSON* o, const focus_opt* f) {
+  cJSON* x = cJSON_AddObjectToObject(o, "speaker_focus");
+  cJSON_AddStringToObject(x, "mode", f->on ? "main" : "off");
+  cJSON_AddStringToObject(x, "action", f->retain ? "retain" : "ignore");
+  arc_focus_config c;
+  arc_focus_config_default(&c);
+  add_num(x, "margin_db", f->margin_db > 0 ? f->margin_db : c.margin_db, 2);
+}
+
+/* retain: mark each word of a words array {word, start, end} with focus main / background (t0: the focus' start in
+ * stream seconds) */
+static void focus_mark_words(cJSON* ws, const arc_focus* f, double t0) {
+  cJSON* w;
+  cJSON_ArrayForEach(w, ws) {
+    const cJSON* a = cJSON_GetObjectItemCaseSensitive(w, "start");
+    const cJSON* b = cJSON_GetObjectItemCaseSensitive(w, "end");
+    if (!cJSON_IsNumber(a) || !cJSON_IsNumber(b)) continue;
+    float s = arc_focus_word(f, (float)(a->valuedouble - t0), (float)(b->valuedouble - t0));
+    cJSON_AddStringToObject(w, "focus", s == 0.0f ? "background" : "main");
+  }
+}
+
 /* a file through the live stream path (so long clips split into utterances), collected for the batch routes */
 typedef struct {
   cJSON* segs;
@@ -809,6 +883,7 @@ typedef struct {
   cJSON* events;
   char* text;
   size_t text_len;
+  const arc_focus* focus;   /* speaker_focus retain: mark the words */
 } at2_collect;
 
 static void at2_collect_out(const arc_at2_stream_out* out, void* user) {
@@ -824,6 +899,7 @@ static void at2_collect_out(const arc_at2_stream_out* out, void* user) {
   cJSON_Delete(nm);
   cJSON_Delete(ev);
   cJSON_AddItemToArray(c->segs, seg);
+  if (c->focus) focus_mark_words(cJSON_GetObjectItemCaseSensitive(seg, "words"), c->focus, 0);
   const arc_utt* u = &out->r->utts[0];
   for (int k = 0; k < u->n_words; ++k) {
     cJSON* x = cJSON_CreateObject();
@@ -832,6 +908,7 @@ static void at2_collect_out(const arc_at2_stream_out* out, void* user) {
     add_num(x, "end", u->words[k].end, 3);
     if (u->words[k].tag) cJSON_AddStringToObject(x, "tag", u->words[k].tag);
     cJSON_AddNumberToObject(x, "segment", id);
+    if (c->focus) cJSON_AddStringToObject(x, "focus", arc_focus_word(c->focus, u->words[k].start, u->words[k].end) == 0.0f ? "background" : "main");
     cJSON_AddItemToArray(c->allw, x);
   }
   size_t l = strlen(u->text ? u->text : "");
@@ -859,19 +936,42 @@ static char* transcribe_at2(const float* pcm, size_t n, const cJSON* opts, const
   if (!la) { fail(oc, 400, "invalid_request_error", "lookahead: 70,6 | 70,1"); return NULL; }
   names_t nl;
   char err[512];
+  focus_opt fo = {0, 0, 0};
+  if (focus_parse(opts, &fo, err, sizeof err)) {
+    fail(oc, 400, "invalid_request_error", err);
+    return NULL;
+  }
   if (names_parse(cJSON_GetObjectItemCaseSensitive(opts, "names"), &nl, err, sizeof err)) {
     fail(oc, 400, "invalid_request_error", err);
     return NULL;
   }
+  /* speaker focus: the whole clip through the offline gate (ignore: the ASR hears the gated copy) */
+  arc_focus* focus = NULL;
+  float* gated = NULL;
+  if (fo.on) {
+    focus = focus_new(&fo);
+    gated = !fo.retain ? malloc(sizeof(float) * (n ? n : 1)) : NULL;
+    if (gated) memcpy(gated, pcm, sizeof(float) * n);
+    if (!focus || (!fo.retain && !gated) || arc_focus_offline(focus, gated ? gated : (float*)pcm, n, !fo.retain)) {
+      arc_focus_free(focus);
+      free(gated);
+      names_free(&nl);
+      fail(oc, 500, "server_error", "speaker focus failed");
+      return NULL;
+    }
+    if (gated) pcm = gated;
+  }
   int wi = acquire_engine(S.queue_timeout_s);
   if (wi < 0) {
     names_free(&nl);
+    arc_focus_free(focus);
+    free(gated);
     fail(oc, 503, "server_busy", "all transcription workers are busy; retry");
     return NULL;
   }
   arc_at2* m = S.m[wi];
   arc_at2_set_calibration(m, opt_bool(opts, "calibrated", S.at2_calibrated));
-  at2_collect c = {cJSON_CreateArray(), cJSON_CreateArray(), cJSON_CreateArray(), cJSON_CreateArray(), NULL, 0};
+  at2_collect c = {cJSON_CreateArray(), cJSON_CreateArray(), cJSON_CreateArray(), cJSON_CreateArray(), NULL, 0, fo.retain ? focus : NULL};
   arc_at2_stream_config sc = {.lookahead = la,
                               .endpoint_ms = opt_int(opts, "endpoint_ms", 0),
                               .hindi = S.hindi_loaded ? at2_hindi_mode(opt_str(opts, "hindi"), ARC_AT2_HINDI_FINAL) : ARC_AT2_HINDI_OFF,
@@ -916,6 +1016,7 @@ static char* transcribe_at2(const float* pcm, size_t n, const cJSON* opts, const
         cJSON_AddItemToObject(out, "names", c.names), c.names = NULL;
         cJSON_AddItemToObject(out, "events", c.events), c.events = NULL;
         cJSON_AddStringToObject(out, "lookahead", la);
+        if (fo.on) focus_json(out, &fo);
         add_num(out, "wall_ms", wall, 1);
       }
       cJSON_AddStringToObject(out, "model", S.model_id);
@@ -932,6 +1033,8 @@ static char* transcribe_at2(const float* pcm, size_t n, const cJSON* opts, const
   cJSON_Delete(c.names);
   cJSON_Delete(c.events);
   free(c.text);
+  arc_focus_free(focus);
+  free(gated);
   return body;
 }
 
@@ -1678,6 +1781,10 @@ typedef struct {
   arc_at2_stream* st;
   double last_stats;   /* audio_s of the last session.stats */
   double t_open;
+  focus_opt fo;        /* speaker focus (session.update can change it) */
+  arc_focus* focus;    /* created when focus is first switched on; the audio goes through it from then on */
+  size_t pushed;       /* samples pushed into the stream */
+  double focus_t0;     /* stream seconds at the focus' first frame */
 } at2_rt;
 
 static void at2_stats(at2_rt* c, cJSON* o) {
@@ -1769,6 +1876,7 @@ static void at2_on_stream(const arc_at2_stream_out* out, void* user) {
     cJSON_AddNumberToObject(o, "utterance", out->id);
     if (out->r && out->r->n_utts) {
       cJSON* u = at2_utt_json(out->r, 0, -1);
+      if (c->fo.on && c->fo.retain && c->focus) focus_mark_words(cJSON_GetObjectItemCaseSensitive(u, "words"), c->focus, c->focus_t0);
       cJSON* it = u->child;
       while (it) {
         cJSON* next = it->next;
@@ -1789,7 +1897,17 @@ static int at2_push_pcm16(at2_rt* c, const unsigned char* d, size_t n) {
   if (!ns) return 0;
   float* x = malloc(sizeof(float) * ns);
   for (size_t i = 0; i < ns; ++i) x[i] = (int16_t)(d[2 * i] | d[2 * i + 1] << 8) / 32768.0f;
-  int rc = arc_at2_stream_push(c->st, x, ns);
+  int rc;
+  if (c->focus) {   /* through the live gate: whole 10 ms frames out (the last partial frame waits) */
+    float* y = malloc(sizeof(float) * (ns + 160));
+    long w = arc_focus_push(c->focus, x, ns, y, c->fo.on && !c->fo.retain);
+    rc = w < 0 ? -1 : w ? arc_at2_stream_push(c->st, y, (size_t)w) : 0;
+    if (w > 0) c->pushed += (size_t)w;
+    free(y);
+  } else {
+    rc = arc_at2_stream_push(c->st, x, ns);
+    c->pushed += ns;
+  }
   free(x);
   double cs = 0, as = 0;
   arc_at2_stream_stats(c->st, &cs, &as);
@@ -1843,6 +1961,12 @@ static void handle_realtime_at2(http_req* r) {
     return;
   }
   at2_rt ctx = {.fd = r->fd, .t_open = http_now_ms()};
+  if (focus_parse(q, &ctx.fo, err, sizeof err) || (ctx.fo.on && !(ctx.focus = focus_new(&ctx.fo)))) {
+    release_engine(wi);
+    cJSON_Delete(q);
+    http_respond_error(r, 400, "invalid_request_error", "%s", err[0] ? err : "speaker focus failed");
+    return;
+  }
   const char* every = opt_str(q, "hindi_every");
   arc_at2_stream_config sc = {.lookahead = la,
                               .endpoint_ms = opt_int(q, "endpoint_ms", 0),
@@ -1870,6 +1994,7 @@ static void handle_realtime_at2(http_req* r) {
   double open_ms = http_now_ms() - t_open;
   if (!st) {
     snprintf(err, sizeof err, "%s", arc_last_error());
+    arc_focus_free(ctx.focus);
     release_engine(wi);
     http_respond_error(r, 500, "server_error", "stream: %s", err);
     return;
@@ -1891,6 +2016,7 @@ static void handle_realtime_at2(http_req* r) {
     cJSON_AddNumberToObject(o, "names", n_names);
     cJSON_AddBoolToObject(o, "calibrated", arc_at2_calibration(m));
     cJSON_AddBoolToObject(o, "partial_tags_raw", sc.raw_partial_tags);
+    if (ctx.fo.on) focus_json(o, &ctx.fo);
     add_num(o, "open_ms", open_ms, 1);
     ws_obj(r->fd, o);
   }
@@ -1920,15 +2046,34 @@ static void handle_realtime_at2(http_req* r) {
       if (arc_at2_stream_end_turn(st)) ws_err(r->fd, arc_last_error());
     } else if (!strcmp(t, "session.update")) {
       const cJSON* ses = cJSON_GetObjectItemCaseSensitive(msg, "session");
+      if (!ses) ses = msg;
       int nn = 0;
-      if (at2_apply_session(m, ses ? ses : msg, err, sizeof err, &nn)) ws_err(r->fd, err);
+      focus_opt fo = ctx.fo;
+      int has_focus = cJSON_GetObjectItemCaseSensitive(ses, "speaker_focus") || cJSON_GetObjectItemCaseSensitive(ses, "speaker_focus_action") ||
+                      cJSON_GetObjectItemCaseSensitive(ses, "speaker_focus_margin_db");
+      if (has_focus && focus_parse(ses, &fo, err, sizeof err)) ws_err(r->fd, err);
+      else if (has_focus && fo.margin_db != ctx.fo.margin_db && ctx.focus)
+        ws_err(r->fd, "speaker_focus_margin_db is fixed once focus has started in a session");
+      else if (at2_apply_session(m, ses, err, sizeof err, &nn)) ws_err(r->fd, err);
       else {
+        /* focus from the next audio on: the first switch-on starts the gate at the stream's current time */
+        if (fo.on && !ctx.focus) {
+          ctx.focus = focus_new(&fo);
+          ctx.focus_t0 = (double)ctx.pushed / ARC_SAMPLE_RATE;
+        }
+        ctx.fo = fo;
         cJSON* o = cJSON_CreateObject();
         cJSON_AddStringToObject(o, "type", "session.updated");
         cJSON_AddNumberToObject(o, "names", nn);
+        if (has_focus) focus_json(o, &ctx.fo);
         ws_obj(r->fd, o);
       }
     } else if (!strcmp(t, "input_audio_buffer.finish") || !strcmp(t, "session.close")) {
+      if (ctx.focus) {   /* the gate's last partial frame */
+        float tail[160];
+        long w = arc_focus_flush(ctx.focus, tail, ctx.fo.on && !ctx.fo.retain);
+        if (w > 0) arc_at2_stream_push(st, tail, (size_t)w), ctx.pushed += (size_t)w;
+      }
       arc_at2_stream_finish(st);
       cJSON* o = cJSON_CreateObject();
       cJSON_AddStringToObject(o, "type", "session.closed");
@@ -1945,6 +2090,7 @@ static void handle_realtime_at2(http_req* r) {
   }
 done:
   arc_at2_stream_close(st);
+  arc_focus_free(ctx.focus);
   release_engine(wi);
 }
 
