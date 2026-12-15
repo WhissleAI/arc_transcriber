@@ -16,3 +16,4 @@ deploy/conformance/run.sh MINI_DIR [--python PY] [--skip-reference] [--combined 
 | `run.sh` | build, start, run, stop (native, then Docker) |
 | `conformance.py` | the checks |
 | `http_client.py` | a small HTTP / WebSocket client with no dependencies |
+| `at2_speaker_focus.py` | Arc Transcriber v2 `speaker_focus` against a running server: default-off byte-identical (batch and realtime), ignore / retain on a synthetic two-talker clip, validation, mid-session `session.update` (`python3 deploy/conformance/at2_speaker_focus.py http://127.0.0.1:8090`) |

@@ -111,7 +111,10 @@ paths:
         read-out). Calibrated results carry `words[].tag_p` (the tag's calibrated probability), `heads.<h>.shown` for
         cls / soft heads (false = below the head's threshold: abstain) and `heads.<h>.on` for thresholded binary heads;
         `session.created` adds `calibrated` and `partial_tags_raw`; `session.updated` (+ `names`: the list size); `session.closed` (+ `stats`). No `transcript.endpoint`,
-        `transcript.tags`, `event` or `frame` messages; `session.update` takes `names` only.
+        `transcript.tags`, `event` or `frame` messages; `session.update` takes `names` and `speaker_focus`,
+        `speaker_focus_action` (from the next audio on; `session.created` / `session.updated` then carry
+        `speaker_focus: {mode, action, margin_db}`). Live speaker focus is causal (no look-ahead: until the main talker has
+        been heard, a talker before it is not gated); with `retain`, `transcript.final` words carry `focus`.
       parameters:
         - {name: domain, in: query, schema: {type: string, default: unknown}}
         - {name: sample_rate, in: query, schema: {type: integer, enum: [16000]}}
@@ -139,6 +142,9 @@ paths:
         - {name: commit_s, in: query, schema: {type: number}, description: 'v2 display policy: words this far behind the live edge lock until the final (default 2.5; < 0 never)'}
         - {name: utt_min_words, in: query, schema: {type: integer}, description: 'v2 display policy: utterance labels hidden until this many words (default 2) or a pause'}
         - {name: utt_pause_s, in: query, schema: {type: number}, description: 'v2 display policy: a pause this long also opens the utterance labels (default 0.4)'}
+        - {name: speaker_focus, in: query, schema: {$ref: '#/components/schemas/SpeakerFocusMode'}, description: 'v2: speaker focus for the session (session.update can change it)'}
+        - {name: speaker_focus_action, in: query, schema: {$ref: '#/components/schemas/SpeakerFocusAction'}}
+        - {name: speaker_focus_margin_db, in: query, schema: {type: number, minimum: 0, maximum: 60}, description: 'v2: the gate''s margin (default 12); fixed once focus has started'}
         - {name: first_show, in: query, schema: {type: integer, enum: [-1, 1, 2]}, description: 'v2 display policy: a new word''s first tag shows at once (1), only when it clears its threshold by hold_margin (2, default), or only after the hold (-1)'}
       responses:
         '101': {description: Switching Protocols}
@@ -275,6 +281,37 @@ components:
         tags: {type: boolean, default: true, description: (combined) add arc_tags}
         tagger_domain: {type: string, description: (combined) Arc Tagger profile}
         tagger: {type: object, description: '(combined) per-request Arc Tagger options: domain, asr, emit, tags, redact, thresholds, guard'}
+        speaker_focus: {$ref: '#/components/schemas/SpeakerFocusMode'}
+        speaker_focus_action: {$ref: '#/components/schemas/SpeakerFocusAction'}
+        speaker_focus_margin_db: {type: number, minimum: 0, maximum: 60, description: '(v2) speaker focus: frames this many dB under the main talker''s level are background (default 12; 0 = default)'}
+    SpeakerFocusMode:
+      type: string
+      enum: ['off', main]
+      default: 'off'
+      description: >-
+        (v2) Speaker focus: keep the dominant talker and quiet a quieter one in the background (a TV, a second person
+        in the room). `off` changes nothing (the output is byte-for-byte the same as without the option). `main` runs a
+        level gate on the main talker (the v2 model has no speaker embedding or diarization, so this is loudness, not
+        identity): 10 ms frames more than `speaker_focus_margin_db` under the main talker's level (the 98th percentile
+        of the frame levels within 5 s) are background. It removes the other talker's words where the main talker is
+        silent; words said over the main talker stay. `enrolled` (a caller voiceprint) is not available yet (400).
+        Measured in c/docs/speaker_focus.md.
+    SpeakerFocusAction:
+      type: string
+      enum: [ignore, retain]
+      default: ignore
+      description: >-
+        (v2) With speaker_focus=main: `ignore` gates the audio before the ASR (background stretches attenuated 30 dB),
+        so the background talker's words are not transcribed; `retain` leaves the audio as it is and marks every word
+        `focus: main | background` (background: the gate kept none of the word's audio, read from 0.4 s before its RNNT
+        start to 0.1 s after its end).
+    SpeakerFocus:
+      type: object
+      description: (v2) the speaker focus in use; present only when speaker_focus is on (or was set by session.update)
+      properties:
+        mode: {$ref: '#/components/schemas/SpeakerFocusMode'}
+        action: {$ref: '#/components/schemas/SpeakerFocusAction'}
+        margin_db: {type: number}
     TranscriptionForm:
       allOf:
         - $ref: '#/components/schemas/TranscriptionOptions'
@@ -319,6 +356,7 @@ components:
         tag: {type: string, description: 'Inline tag of the word: ENTITY_PERSON, NUMBER_TIME, CONTACT_PHONE, ...'}
         tag_begin: {type: boolean}
         segment: {type: integer}
+        focus: {type: string, enum: [main, background], description: '(v2) speaker_focus=main with speaker_focus_action=retain only'}
     Label:
       type: [object, 'null']
       properties:
@@ -443,6 +481,7 @@ components:
         speakers: {$ref: '#/components/schemas/Speakers'}
         diarization: {type: array, items: {$ref: '#/components/schemas/SpeakerTurn'}}
         arc_tags: {type: object, description: (combined) Arc Tagger output for the transcript's words}
+        speaker_focus: {$ref: '#/components/schemas/SpeakerFocus'}
         model: {type: string}
         usage: {$ref: '#/components/schemas/Usage'}
         wall_ms: {type: number}

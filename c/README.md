@@ -260,6 +260,16 @@ turns it off). Fit, test numbers and the before / after of live flicker: [docs/a
 `build/test_at2_live` (in `make test`) checks the policy and the file parser without weights; `build/nft2/arc-at2-live-eval`
 measures live stability headlessly.
 
+## Speaker focus: `arc_focus_*`
+
+A level gate on the dominant talker (arc.h, "Speaker focus"; arc-serve's `speaker_focus=main`): 10 ms frames more than
+`margin_db` (12) under the main talker's level (the 98th percentile of the frame levels within 5 s) are attenuated
+30 dB before the ASR, or only measured (`apply = 0`) so `arc_focus_word` can mark a word main / background. Offline
+(`arc_focus_offline`, a whole clip, non-causal with 50 ms look-ahead) and live (`arc_focus_push` / `_flush`, causal).
+It is not speaker identity (the v2 model has no speaker embedding or diarization): it removes a quieter talker where
+the main one is silent, not words said over it. Eval and limits: [docs/speaker_focus.md](docs/speaker_focus.md).
+`build/test_focus` (in `make test`) checks it on synthetic audio.
+
 ## Arc Transcriber v2 live streaming: `arc_at2_stream_*`
 
 One continuous audio stream, any chunk size. The ASR's front end runs incrementally and each encoder chunk runs as soon

@@ -941,6 +941,52 @@ typedef struct {
 int arc_at2_n_heads(const arc_at2* m);   /* 0 when the tag layer is not loaded */
 int arc_at2_head_desc(const arc_at2* m, int i, arc_at2_head_info* out);   /* 0 / -1 */
 
+/* ================================================================ Speaker focus (level gate on the main talker)
+ * Keeps the dominant talker and quiets a quieter one in the background (a TV, a second person in the room). The v2
+ * model has no speaker embedding or diarization, so this is a signal-level gate, not speaker identity: a 10 ms frame
+ * is the main talker's when its level is within margin_db of the reference (the 98th percentile of the frame levels
+ * in a window around it: +- window_s offline, the past window_s live); the gate stays open hold_s after such a frame
+ * (and, offline, opens look_s before it); closed frames are attenuated by floor_db (50 ms release). Fed to the ASR,
+ * the gated audio drops the background talker's words where the main talker is silent; words said OVER the main
+ * talker stay (the gate cannot split overlapped speech). Measured in c/docs/speaker_focus.md.
+ *
+ *   arc_focus* f = arc_focus_new(NULL);                       // defaults (arc_focus_config_default)
+ *   arc_focus_offline(f, pcm, n, 1);                           // a whole clip: gate pcm in place, then transcribe it
+ *   // or live: n_out = arc_focus_push(f, in, n, out, 1) as audio arrives (out: whole 10 ms frames, at most
+ *   // n + 159 samples), arc_focus_flush(f, out, 1) at the end; feed out to arc_at2_stream_push
+ *   float s = arc_focus_word(f, w.start, w.end);               // share of the word's audio that is the main talker's
+ *   arc_focus_free(f);
+ *
+ * apply = 0 only measures (the audio is left as is), for marking words instead of dropping them. */
+typedef struct {
+  float margin_db;   /* 12: frames this far under the reference are background (<= 0: default) */
+  float floor_db;    /* 30: attenuation of background frames (<= 0: default) */
+  float hold_s;      /* 0.15 (< 0: default) */
+  float look_s;      /* 0.05, offline only (< 0: default) */
+  float window_s;    /* 5 (<= 0: default) */
+} arc_focus_config;
+typedef struct arc_focus arc_focus;
+/* the v2 RNNT emits a word up to about 0.3 s after its audio (less at the start of a stream): arc_focus_word looks at
+ * [start - lag - pad, end + pad] */
+#define ARC_FOCUS_WORD_LAG 0.3f
+#define ARC_FOCUS_WORD_PAD 0.1f
+void arc_focus_config_default(arc_focus_config* c);
+arc_focus* arc_focus_new(const arc_focus_config* c);   /* NULL: defaults; NULL on failure */
+void arc_focus_free(arc_focus* f);
+/* a whole clip (16 kHz mono; f fresh): the non-causal reference and look-ahead; gates pcm in place when apply. 0 / -1 */
+int arc_focus_offline(arc_focus* f, float* pcm, size_t n, int apply);
+/* live: causal (no look-ahead; until 0.5 s has passed the reference is the loudest frame so far). Writes the whole
+ * frames completed by this call to out (gated when apply; out may be NULL) and returns their sample count, -1 on error;
+ * the last incomplete frame waits for the next call or arc_focus_flush (at most 10 ms). */
+long arc_focus_push(arc_focus* f, const float* pcm, size_t n, float* out, int apply);
+long arc_focus_flush(arc_focus* f, float* out, int apply);
+/* the share (0..1) of the frames of [t0, t1) seconds the gate kept open; past the audio so far: its last 0.1 s;
+ * -1 before any audio */
+float arc_focus_share(const arc_focus* f, float t0, float t1);
+/* arc_focus_share over a v2 word's audio (its RNNT times widened back by ARC_FOCUS_WORD_LAG): 0 = background */
+float arc_focus_word(const arc_focus* f, float start, float end);
+long arc_focus_frames(const arc_focus* f);   /* 10 ms frames seen */
+
 #ifdef __cplusplus
 }
 #endif
