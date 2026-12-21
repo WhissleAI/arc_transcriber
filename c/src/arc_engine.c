@@ -1501,6 +1501,10 @@ int arc_engine_stages(arc_engine* e, const float* pcm, size_t n, const char* dom
  * accumulates within each utterance (discourse.assistant.command_complete, device_directed, act.*, intent.*), and the
  * sound / channel events. Built on arc_engine_stages, the path scripts/check_parity.py matches against Arc's Python. */
 arc_frames* arc_frames_compute(arc_engine* e, const float* pcm, size_t n, const char* domain) {
+  if (e && !e->trunk) {
+    arc_seterr("arc_frames_compute: the engine has no trunk (ARC_TRANSCRIPT_ONLY)");
+    return NULL;
+  }
   if (!e || !e->trunk) { arc_seterr("no trunk"); return NULL; }
   arc_stages st;
   if (arc_engine_stages(e, pcm, n, domain ? domain : "assistant", &st)) {

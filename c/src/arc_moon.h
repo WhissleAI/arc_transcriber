@@ -48,6 +48,7 @@ typedef struct arc_moon {
   int win[ARC_MOON_LAYERS][2];
   /* decoder */
   arc_w embed;
+  arc_w out;               /* the output layer (proj_out.weight when the checkpoint has an untied one, else = embed) */
   const float *pos_emb, *norm;
   arc_moon_dec_layer dec[ARC_MOON_LAYERS];
   float inv_freq[16];      /* RoPE on the first 32 of 40 head dims, interleaved pairs */

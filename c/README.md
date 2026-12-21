@@ -7,10 +7,12 @@ A dependency-free C11 library (libc, libm, threads) that runs **Arc Mini** from 
   (device-directed, intent, act), speakers, sound events, per-frame probabilities.
 - Streaming in three modes: Arc's own transcript, heads only, or another recogniser's words.
 - **Arc Transcriber Space** (`nft2`) too, when built with ONNX Runtime (optional).
-- Not supported: Arc Transcriber (full, Parakeet backbone). See [docs/LIBARC.md](../docs/LIBARC.md#not-ported-yet).
+- **1step Arc Large, Full and Mini** (`arc_at2_*`, the folders `large/`, `full/` and `mini/` of `WhissleAI/arc-transcriber`):
+  see [docs/v2/README.md](../docs/v2/README.md#models). 1step Arc Mini runs without ONNX Runtime.
+- Not supported: the Arc v1 Arc Transcriber (full, Parakeet backbone). See [docs/LIBARC.md](../docs/LIBARC.md#not-ported-yet).
 - Checked against `arc_audio`: identical transcripts, tags, names and numbers on the golden clip and 609 clip runs.
 
-Library version 1.5.0, ABI 2 (`ARC_VERSION`, `ARC_ABI_VERSION`; compare with `arc_version()` / `arc_abi_version()`).
+Library version 1.7.0, ABI 2 (`ARC_VERSION`, `ARC_ABI_VERSION`; compare with `arc_version()` / `arc_abi_version()`).
 
 ## Build
 

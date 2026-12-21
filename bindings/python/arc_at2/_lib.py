@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 ABI_VERSION = 2
-MIN_LIBARC = "1.6.0"   # arc_at2_open, arc_last_error_code, arc_at2_model_info
+MIN_LIBARC = "1.7.0"   # arc_at2_open, arc_last_error_code, arc_at2_model_info; 1step Arc Mini (Moonshine asr/)
 
 c_float_p = C.POINTER(C.c_float)
 c_char_pp = C.POINTER(C.c_char_p)

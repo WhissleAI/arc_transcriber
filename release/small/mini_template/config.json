@@ -1,0 +1,41 @@
+{
+ "transcription": {
+  "default_on": false,
+  "pause_s": 0.4,
+  "min_s": 1.0,
+  "max_s": 15.0,
+  "cut_lookback_s": 3.0,
+  "min_voiced_s": 0.3,
+  "pad_s": 0.15,
+  "decode": "reencode",
+  "tokens_per_s": 7.0,
+  "decoder": "plain",
+  "decoders": {
+   "tagged": {
+    "tagged": true,
+    "len_mult": 1.3
+   }
+  },
+  "loop_guard": true,
+  "tag_offsets": {}
+ },
+ "alignment": {
+  "heads": [
+   [
+    5,
+    6
+   ],
+   [
+    4,
+    3
+   ],
+   [
+    3,
+    1
+   ]
+  ],
+  "offset_s": 0.02,
+  "medfilt": 5,
+  "decoder": "main"
+ }
+}
