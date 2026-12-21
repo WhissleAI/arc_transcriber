@@ -1,0 +1,12 @@
+{
+  "backend": "tokenizers",
+  "bos_token": "<s>",
+  "eos_token": "</s>",
+  "is_local": false,
+  "local_files_only": true,
+  "model_max_length": 4096,
+  "pad_token": "<unk>",
+  "processor_class": "MoonshineStreamingProcessor",
+  "tokenizer_class": "TokenizersBackend",
+  "unk_token": "<unk>"
+}

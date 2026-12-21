@@ -17,6 +17,7 @@
 #include "arc.h"
 #include "arc_at2_tags.h"
 #include "arc_base.h"
+#include "arc_nft2.h"
 #include "wav.h"
 
 static int n_ok, n_bad;
@@ -93,7 +94,60 @@ static void no_weights(void) {
   int have_ort = strcmp(arc_nft2_backend(), "none") != 0;
   CHECK(!arc_at2_open(tmp, &c, err, sizeof err) && arc_last_error_code() == (have_ort ? ARC_E_MODEL : ARC_E_UNSUPPORTED),
         "ASR only, no asr/ (%s): %d %s", arc_nft2_backend(), arc_last_error_code(), err);
+  /* 1step Arc Mini: asr/config.json says "arc-at2-asr-moonshine": the ASR is libarc's own C (no ONNX Runtime), so a
+   * folder without its weights is a model error with any build, never "built without ONNX Runtime" */
+  char ad[1200], ac[1300];
+  snprintf(ad, sizeof ad, "%s/asr", tmp);
+  mkdir(ad, 0700);
+  snprintf(ac, sizeof ac, "%s/config.json", ad);
+  write_file(ac, "{\"format\": \"arc-at2-asr-moonshine\", \"encoder\": {\"subfolder\": \"moonshine\"}}");
+  CHECK(!arc_at2_open(tmp, &c, err, sizeof err) && arc_last_error_code() == ARC_E_MODEL && strstr(err, "/asr"),
+        "Moonshine ASR, no weights: %d %s", arc_last_error_code(), err);
+  unlink(ac);
+  rmdir(ad);
   unlink(p);
+  /* frontend.npz as numpy >= 2 writes it (zip64 local header: sizes 0xffffffff, the real ones in extra field 0x0001) */
+  {
+    static const float want[3] = {1.5f, -2.0f, 0.25f};
+    char hdr[128];
+    int hl = snprintf(hdr, sizeof hdr, "{'descr': '<f4', 'fortran_order': False, 'shape': (3,), }");
+    while ((10 + hl + 1) % 64) hdr[hl++] = ' ';
+    hdr[hl++] = '\n';
+    size_t dn = 10 + (size_t)hl + sizeof want;
+    unsigned char z[512];
+    size_t k = 0;
+    const char* nm = "w.npy";
+    unsigned char lh[30] = {0x50, 0x4b, 3, 4, 45, 0, 0, 0, 0, 0};
+    memset(lh + 14, 0, 4);
+    memset(lh + 18, 0xff, 8);
+    lh[26] = (unsigned char)strlen(nm);
+    lh[28] = 20;
+    memcpy(z + k, lh, 30);
+    k += 30;
+    memcpy(z + k, nm, strlen(nm));
+    k += strlen(nm);
+    unsigned char ex[20] = {1, 0, 16, 0};
+    for (int i = 0; i < 8; ++i) ex[4 + i] = ex[12 + i] = (unsigned char)(dn >> (8 * i));
+    memcpy(z + k, ex, 20);
+    k += 20;
+    unsigned char np[10] = {0x93, 'N', 'U', 'M', 'P', 'Y', 1, 0, (unsigned char)hl, 0};
+    memcpy(z + k, np, 10);
+    k += 10;
+    memcpy(z + k, hdr, (size_t)hl);
+    k += (size_t)hl;
+    memcpy(z + k, want, sizeof want);
+    k += sizeof want;
+    snprintf(p, sizeof p, "%s/z64.npz", tmp);
+    FILE* f = fopen(p, "wb");
+    if (f) {
+      fwrite(z, 1, k, f);
+      fclose(f);
+    }
+    float got[4] = {0};
+    int n = arc_npz_f32(p, "w.npy", got, 4);
+    CHECK(n == 3 && !memcmp(got, want, sizeof want), "zip64 npz member: %d (%g %g %g)", n, got[0], got[1], got[2]);
+    unlink(p);
+  }
   rmdir(tmp);
   /* the same check from a blob, no folder */
   arc_at2_blob mb = {"MANIFEST.json", "{\"min_libarc\": \"99.1\"}", strlen("{\"min_libarc\": \"99.1\"}")};
@@ -138,7 +192,11 @@ static void with_weights(const char* dir, const char* wav) {
   CHECK(m != NULL, "open %s: %s", dir, err);
   if (!m) return;
   arc_at2_info info;
-  CHECK(!arc_at2_model_info(m, &info) && (info.components & (ARC_AT2_TAGS | ARC_AT2_LINKER)) == (ARC_AT2_TAGS | ARC_AT2_LINKER) &&
+  char lp[1200];
+  snprintf(lp, sizeof lp, "%s/tags/linker.safetensors", dir);
+  int has_linker = access(lp, R_OK) == 0;   /* 1step Arc Mini ships none */
+  CHECK(!arc_at2_model_info(m, &info) &&
+            (info.components & (ARC_AT2_TAGS | ARC_AT2_LINKER)) == (has_linker ? ARC_AT2_TAGS | ARC_AT2_LINKER : ARC_AT2_TAGS) &&
             info.n_heads > 0 && info.n_heads_on == info.n_heads && !strcmp(info.libarc_version, ARC_VERSION) && info.model_version[0],
         "model_info");
   printf("model %s version %s (min libarc %s), %d heads, backend %s\n", info.name[0] ? info.name : "-", info.model_version,
@@ -247,14 +305,17 @@ static void with_weights(const char* dir, const char* wav) {
     /* calibration.json too when the folder has one (the folder load uses it) */
     const char* files[] = {"tags/tags.json", "tags/tags.safetensors", "tags/tokenizer.model", "tags/linker.safetensors", "calibration.json"};
     arc_at2_blob bl[5];
-    int okb = 1, nb = 4;
+    int okb = 1, nb = 0;
     for (int i = 0; i < 5; ++i) {
       char p[1200];
       snprintf(p, sizeof p, "%s/%s", dir, files[i]);
-      bl[i].path = files[i];
-      bl[i].data = slurp(p, &bl[i].size);
-      if (i < 4) okb &= bl[i].data != NULL;
-      else if (bl[i].data) nb = 5;
+      void* d = (i == 3 && !has_linker) ? NULL : slurp(p, &bl[nb].size);
+      if (i < 3) okb &= d != NULL;
+      if (d) {
+        bl[nb].path = files[i];
+        bl[nb].data = d;
+        nb++;
+      }
     }
     arc_at2_config_default(&c);
     c.blobs = bl;
@@ -273,7 +334,7 @@ static void with_weights(const char* dir, const char* wav) {
       arc_result_free(r);
       arc_at2_destroy(s);
     }
-    for (int i = 0; i < 5; ++i) arc_free((void*)bl[i].data);
+    for (int i = 0; i < nb; ++i) arc_free((void*)bl[i].data);
   }
   printf("tags: %s\n", a);
   arc_result_free(full);

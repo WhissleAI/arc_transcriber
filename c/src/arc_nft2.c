@@ -524,6 +524,19 @@ static int npz_f32(const char* path, const char* member, float* out, int cap) {
     size_t nl = (size_t)(p[i + 26] | p[i + 27] << 8), xl = (size_t)(p[i + 28] | p[i + 29] << 8);
     const char* nm = (const char*)p + i + 30;
     size_t data = i + 30 + nl + xl;
+    if (csize == 0xffffffffu) {   /* zip64 (numpy >= 2.x np.savez writes it): the 8-byte sizes are in extra field 0x0001 */
+      const unsigned char* x = p + i + 30 + nl;
+      for (size_t k = 0; k + 4 <= xl;) {
+        size_t id = (size_t)(x[k] | x[k + 1] << 8), sz = (size_t)(x[k + 2] | x[k + 3] << 8);
+        if (id == 1 && sz >= 16 && k + 4 + 16 <= xl) {
+          const unsigned char* c8 = x + k + 4 + 8;   /* uncompressed size, then compressed size */
+          csize = 0;
+          for (int b = 7; b >= 0; --b) csize = csize << 8 | c8[b];
+          break;
+        }
+        k += 4 + sz;
+      }
+    }
     if (data + csize > n) break;
     if (nl == strlen(member) && !memcmp(nm, member, nl)) {
       if (method != 0) {

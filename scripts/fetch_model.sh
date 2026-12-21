@@ -1,9 +1,13 @@
 #!/bin/sh
 # Download a model bundle listed in models/NAME.json into ${ARC_MODEL_HOME:-~/.cache/arc}/NAME and check every file's
-# sha256. Public links, no account or token. Resumable: run it again after an interruption and it carries on; files
-# already downloaded and verified are skipped. Prints the model folder on stdout (progress goes to stderr).
+# sha256. Resumable: run it again after an interruption and it carries on; files already downloaded and verified are
+# skipped. Prints the model folder on stdout (progress goes to stderr). Dropbox links need no account; the Hugging Face
+# links (huggingface.co/WhissleAI/arc-transcriber, a gated repo: accept its terms once on the model page) need a token in
+# HF_TOKEN (or the one `hf auth login` saved), sent only to huggingface.co.
 #
 #   scripts/fetch_model.sh at2-v2-int8          # Arc Transcriber v2, int8 (22 files, 1.63 GB)
+#   scripts/fetch_model.sh at2-full             # 1step Arc Full (Hugging Face, full/)
+#   scripts/fetch_model.sh at2-mini             # 1step Arc Mini (Hugging Face, mini/)
 #   scripts/fetch_model.sh --list               # the models in models/
 #   scripts/fetch_model.sh --dir at2-v2-int8    # print where it goes, download nothing
 #
@@ -52,11 +56,22 @@ else
 fi
 fsize() { wc -c < "$1" | tr -d ' '; }
 
+# the Hugging Face token for the gated repo: HF_TOKEN, else the file `hf auth login` writes; passed to curl in a header
+# file (never on the command line)
+HF_TOK=${HF_TOKEN:-}
+if [ -z "$HF_TOK" ]; then
+  f="${HF_HOME:-${HOME:?}/.cache/huggingface}/token"
+  [ -f "$f" ] && HF_TOK=$(cat "$f")
+fi
+
 mkdir -p "$DEST"
 LOCK="$DEST/.fetch.lock"
 mkdir "$LOCK" 2>/dev/null || die "another fetch of $NAME is running (if not, remove $LOCK)"
 LIST=$(mktemp "${TMPDIR:-/tmp}/arcfetch.XXXXXX")
-trap 'rm -rf "$LOCK" "$LIST"' EXIT
+HDR=$(mktemp "${TMPDIR:-/tmp}/arcfetch.XXXXXX")
+chmod 600 "$HDR"
+[ -n "$HF_TOK" ] && printf 'Authorization: Bearer %s\n' "$HF_TOK" > "$HDR"
+trap 'rm -rf "$LOCK" "$LIST" "$HDR"' EXIT
 trap 'exit 130' INT TERM
 
 # models/NAME.json: one file per line, keys in the order path, size, sha256, url
@@ -100,8 +115,15 @@ while read -r path size sum url; do
       [ "$have" -gt "$size" ] && { rm -f "$part"; have=0; }
       [ "$have" = "$size" ] && break
       [ "$have" -gt 0 ] && say "[$i/$N] $path: resuming at $have of $size bytes" || say "[$i/$N] $path: $size bytes"
-      # shellcheck disable=SC2086
-      curl -fL $CURL_RETRY $CURL_PROGRESS -C - -o "$part" "$url" </dev/null || :
+      case "$url" in
+        https://huggingface.co/*)
+          [ -s "$HDR" ] || die "$path: the Hugging Face repo is gated: set HF_TOKEN (or run 'hf auth login') after accepting its terms"
+          # shellcheck disable=SC2086
+          curl -fL $CURL_RETRY $CURL_PROGRESS -H @"$HDR" -C - -o "$part" "$url" </dev/null || : ;;
+        *)
+          # shellcheck disable=SC2086
+          curl -fL $CURL_RETRY $CURL_PROGRESS -C - -o "$part" "$url" </dev/null || : ;;
+      esac
       [ -f "$part" ] && [ "$(fsize "$part")" = "$size" ] && break
       tries=$((tries + 1))
       [ "$tries" -lt 4 ] || die "$path: download failed after $tries attempts (run the script again to resume)"

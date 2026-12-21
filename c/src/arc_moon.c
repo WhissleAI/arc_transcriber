@@ -116,6 +116,11 @@ arc_moon* arc_moon_load_parts(const char* folder, int threads, int encoder, int 
   m->has_decoder = decoder;
   if (!decoder) return m;   /* the decoder's tensors stay unread (its float32 tables are never made) */
   if (needw(m, "model.decoder.embed_tokens.weight", (int64_t)V * D, &m->embed)) goto fail;
+  /* an untied output layer (1step Arc Mini v3+: proj_out.weight); a tied checkpoint has none */
+  if (arc_store_has(m->st, "proj_out.weight")) {
+    if (needw(m, "proj_out.weight", (int64_t)V * D, &m->out)) goto fail;
+  } else
+    m->out = m->embed;
   if (!(m->pos_emb = need(m, "model.decoder.pos_emb.weight", (int64_t)4096 * D))) goto fail;
   if (!(m->norm = need(m, "model.decoder.norm.weight", D))) goto fail;
   for (int l = 0; l < NL; ++l) {
@@ -487,7 +492,7 @@ static void dec_step(dec_state* s, const int* tok) {
   if (!s->no_logits) {
     memcpy(s->xn, s->x, sizeof(float) * (size_t)B * D);
     arc_layernorm(s->xn, B, D, D, m->norm, NULL, 1e-5f);
-    linw(m, s->xn, B, D, &m->embed, V, NULL, s->logits);
+    linw(m, s->xn, B, D, &m->out, V, NULL, s->logits);   /* m->out (= embed when tied) */
   }
   s->len++;
 }
