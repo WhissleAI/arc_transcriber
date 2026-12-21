@@ -287,7 +287,23 @@ def main():
                     help="the model's version in MANIFEST.json (1step Arc Full / Mini 2.x = the libarc arc_at2 generation, "
                          "as 1step Arc Large 2.1); the checkpoint is recorded separately (checkpoint)")
     ap.add_argument("--work", default="")
+    ap.add_argument("--restamp", action="store_true",
+                    help="only set model_version (and checkpoint = --tag) in the existing --out folder's MANIFEST.json and "
+                         "rewrite its SHA256SUMS line; no other file changes")
     a = ap.parse_args()
+    if a.restamp:
+        out = os.path.abspath(a.out)
+        mp = os.path.join(out, "MANIFEST.json")
+        man = json.load(open(mp))
+        man["model_version"] = a.model_version
+        man = {k: man[k] for k in ("name", "model_version")} | {"checkpoint": a.tag} | {k: v for k, v in man.items() if k not in ("name", "model_version", "checkpoint")}
+        json.dump(man, open(mp, "w"), indent=1)
+        sp = os.path.join(out, "SHA256SUMS")
+        lines = [l for l in open(sp) if not l.rstrip().endswith("  MANIFEST.json")]
+        lines.append(f"{sha256(mp)}  MANIFEST.json\n")
+        open(sp, "w").write("".join(lines))
+        print("RESTAMP_OK", out, a.model_version, a.tag)
+        return
     out = os.path.abspath(a.out)
     if os.path.exists(out) and os.listdir(out):
         sys.exit(f"{out} exists and is not empty")
