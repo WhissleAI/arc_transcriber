@@ -130,7 +130,7 @@ int main(int argc, char** argv) {
     char hp[1200];
     snprintf(hp, sizeof hp, "%s/hindi/hindi_config.json", model_dir);
     FILE* hf = fopen(hp, "rb");
-    hindi = hf ? ARC_AT2_HINDI_FINAL : ARC_AT2_HINDI_OFF;
+    hindi = hf && strcmp(arc_nft2_backend(), "none") ? ARC_AT2_HINDI_FINAL : ARC_AT2_HINDI_OFF;   /* and libarc has ONNX Runtime */
     if (hf) fclose(hf);
   }
   if (hindi != ARC_AT2_HINDI_OFF) {

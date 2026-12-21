@@ -35,6 +35,8 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--base-nemo", default="")
     ap.add_argument("--mini-asr-template", default="", help="mini: an arc_mini_asr.pt for config / tokenizer_json")
+    ap.add_argument("--mini-asr", default="", help="mini: the ASR as its own file (kind mini_aed: enc, dec, proj_out, config, "
+                    "tokenizer_json; a frozen best_asr.pt) when --ckpt holds the tag side only (best_tag.pt)")
     a = ap.parse_args()
     import torch
     os.makedirs(a.out, exist_ok=True)
@@ -59,6 +61,22 @@ def main():
         man["files"]["asr"] = p
         man["base_nemo_sha256"] = sha256(a.base_nemo)
         tp = os.path.join(a.out, "arc_full_tag.pt")
+    elif a.mini_asr:
+        assert "asr" not in ck, "--mini-asr with a checkpoint that has its own asr"
+        src = torch.load(a.mini_asr, map_location="cpu", weights_only=False)
+        assert src.get("kind") == "mini_aed" and all(k in src for k in ("enc", "dec", "proj_out", "config", "tokenizer_json"))
+        out = {k: src[k] for k in ("kind", "enc", "dec", "proj_out", "config", "tokenizer_json")}
+        man["mini_asr"] = os.path.abspath(a.mini_asr)
+        man["mini_asr_sha256"] = sha256(a.mini_asr)
+        p = os.path.join(a.out, "arc_mini_asr.pt")
+        torch.save(out, p)
+        man["files"]["asr"] = p
+        if ck.get("hindi") is not None:
+            hp = os.path.join(a.out, "arc_mini_aed_hindi.pt")
+            torch.save(dict(hindi={k: v.clone() for k, v in ck["hindi"].items()}, hindi_cfg=ck["hindi_cfg"], step=step), hp)
+            man["files"]["hindi"] = hp
+        used |= {"hindi", "hindi_cfg"}
+        tp = os.path.join(a.out, "arc_mini_aed_tag.pt")
     else:
         asr = ck["asr"]
         tmpl = torch.load(a.mini_asr_template, map_location="cpu", weights_only=False) if a.mini_asr_template else None
