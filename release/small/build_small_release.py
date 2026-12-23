@@ -220,6 +220,9 @@ def mini_hindi(a, out, step):
 
 
 def write_card(out, a, kind, step, val, quality):
+    if a.card:
+        shutil.copyfile(a.card, os.path.join(out, "MODEL_CARD.md"))
+        return
     name = "1step Arc Full" if kind == "full" else "1step Arc Mini"
     g = (val or {}).get("guard") or {}
     lines = [f"# {name} ({a.tag})", "",
@@ -289,6 +292,7 @@ def main():
     ap.add_argument("--no-hindi", action="store_true")
     ap.add_argument("--ort-python", default="", help="a Python with onnxruntime >= 1.22 for the 8-bit Hindi graph")
     ap.add_argument("--val", default="", help="the trainer's VAL_<step>.json (head_quality.json, model card)")
+    ap.add_argument("--card", default="", help="a finished MODEL_CARD.md to ship instead of the generated table of dev metrics")
     ap.add_argument("--calibration", default="", help="calibration.json fitted for THIS checkpoint (tools/at2_calibrate.py)")
     ap.add_argument("--model-version", default="2.0.0",
                     help="the model's version in MANIFEST.json (1step Arc Full / Mini 2.x = the libarc arc_at2 generation, "

@@ -17,7 +17,7 @@ DESC = {
               "arc_at2_open(dir) and arc-serve: asr/ (ONNX Runtime), tags/ (libarc), hindi/ (ONNX Runtime)."),
     "full": ("1step Arc Full",
              "Live English transcript (115M cache-aware streaming FastConformer) with the Arc tag heads and linked names. Model "
-             "folder for libarc arc_at2_open(dir) and arc-serve: asr/ (ONNX Runtime), tags/ (libarc)."),
+             "folder for libarc arc_at2_open(dir) and arc-serve: asr/ (ONNX Runtime), tags/ (libarc). Needs libarc 1.8.0+."),
     "mini": ("1step Arc Mini",
              "On-device English transcript (Moonshine-streaming-tiny, fine-tuned) with the Arc tag heads and an optional Hindi "
              "line. Model folder for libarc arc_at2_open(dir): asr/ and tags/ run on libarc's own C (no ONNX Runtime), "

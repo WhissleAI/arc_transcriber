@@ -1,0 +1,30 @@
+# Changelog: libarc
+
+Library versions of the C runtime in `c/` (`ARC_VERSION`). The ABI has been 2 throughout. Model versions are listed on the
+[model page](https://huggingface.co/WhissleAI/arc-transcriber).
+
+## 1.8.0 (2026-12-23)
+
+- **1step Arc Full 2.1.0 needs this version.** Its sound, emotion, speaking-style and speaker-change heads also read two early
+  encoder layers. libarc carries those layers next to the encoder output, one-shot and in streams, and adds the heads' extra scores.
+- Older bundles (1step Arc Full 2.0.0, Mini, Large) give the same output as with 1.7.0. libarc 1.7.0 refuses a bundle that needs
+  1.8.0, with a message that says so (`ARC_E_VERSION`, `arc_at2.VersionError`).
+- `asr/` and `tags/` folders from different bundles now fail at load with a clear message when their early layers do not match.
+- Calibration: `c/tools/at2_calibrate.py fit --strict` ships a cutoff only where the development data supports it; `calibration.json`
+  can set a threshold per sound event.
+- Tests: clips with no recognised words (empty, silence, noise) give finite scores, one-shot, streamed and next to speech.
+- Export and packaging: `export_at2_asr.py --early`, `export_at2_tags.py`, `release/small/build_small_release.py --snap`,
+  `release/small/parity_early.py`.
+
+## 1.7.0 (2026-12-20)
+
+- 1step Arc Full and 1step Arc Mini in the `arc_at2` layout (`asr/`, `tags/`, `hindi/`); Mini's speech model runs in libarc's own C,
+  without ONNX Runtime.
+- `arc_create_ex` with `ARC_TRANSCRIPT_ONLY`, `arc_encode_states`, `arc_encode_frames80`, `arc_at2_word_pieces`.
+- `scripts/fetch_model.sh` reads gated Hugging Face links with `HF_TOKEN` or the `hf auth login` token.
+
+## 1.6.0 (2026-12-12)
+
+- `arc_at2_open` with a load config (components, heads, precision, threads, lookahead), error codes (`arc_last_error_code`), and the
+  `MANIFEST.json` `min_libarc` check.
+- `calibration.json`: per-head temperatures and thresholds; steady live tags.

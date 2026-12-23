@@ -16,6 +16,9 @@ The policy addresses three symptoms seen in the live demo:
 The file sits in the model folder: the bundle root, or `tags/calibration.json`, or a blob named `calibration.json`.
 `arc_at2_open` / `arc_at2_create` load it, and every result then uses it:
 
+- **Frame heads** (`events`) can carry one cutoff per label: `"events": {"T": 1.0, "thresholds": [...]}`. An event is reported while its score is at
+  or above its cutoff, one-shot and in live tags; a cutoff above 1 (1.01) switches that label off by default. The scores stay in
+  `heads.events.p`, so an application can still apply its own cutoff.
 - **Temperature.** Each head has its own temperature for each path. The audio path is used when encoder frames are given; the text path is used for words alone. Probabilities are `softmax(logit / T)` or `sigmoid(logit / T)`. This covers `arc_head.p`, span and name `p`, and `arc_utt_word_tag_p`.
 - **Word tags.** A word gets class `c* = argmax_{c>=1} p_c` only if the calibrated `p_c* >= threshold` for that head.
 - **Binary heads** (`wbin`, `bin`, `mbin`, `soft_mb`): a label fires when `p >= threshold[c]`. A threshold above 1 means the label never fires.
