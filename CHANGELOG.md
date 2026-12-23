@@ -13,6 +13,8 @@ Library versions of the C runtime in `c/` (`ARC_VERSION`). The ABI has been 2 th
 - Calibration: `c/tools/at2_calibrate.py fit --strict` ships a cutoff only where the development data supports it; `calibration.json`
   can set a threshold per sound event.
 - Tests: clips with no recognised words (empty, silence, noise) give finite scores, one-shot, streamed and next to speech.
+- `release/small/at2-full-2.1.0.json.in` is the registry entry for 1step Arc Full 2.1.0. `models/at2-full.json` keeps pointing at 2.0.0 until the
+  new folder is on Hugging Face and the commit is filled in.
 - Export and packaging: `export_at2_asr.py --early`, `export_at2_tags.py`, `release/small/build_small_release.py --snap`,
   `release/small/parity_early.py`.
 
