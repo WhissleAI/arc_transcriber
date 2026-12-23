@@ -78,6 +78,30 @@ asr/
 Per-utterance state in C: the two caches + the length (`arc_nft2_cache`: 24*70*1024 + 24*1024*8 floats = 7.7 MB),
 the last 9 mel frames (pre-encode cache), the RNNT prediction state (h, c: 2*2*640 floats), the last emitted token.
 
+### Early encoder layers (optional, 1step Arc Full with early-layer branches; libarc >= 1.8.0)
+
+`export_at2_asr.py --early 2 5` adds the outputs of those layers (0-based, after the layer's final norm) to **every** encoder
+graph (first-chunk and later, all lookaheads) as `layer_2`, `layer_5` `[1, T, d_model]`. Frame t is frame t of `outputs`, and
+`encoded_lengths` cuts them the same way. `config.json` names them:
+
+```json
+"early_layers": {"layers": [2, 5], "outputs": ["layer_2", "layer_5"]}
+```
+
+libarc keeps them next to H: `arc_at2_hyp.E` and `arc_at2_asr_stream_E(s, t)`, rows `[n_early * d_model]` (the layers side by
+side), same frame index, growth and trimming as H. Without the key nothing extra is requested and E is NULL. At load, a graph
+without a named output, or `tags/` that reads other layers than `asr/` exports, fails with `ARC_E_MODEL`.
+
+The tag layer (`tags.json` `"early"`, weights `ev_tap.*` and `head_pool.*` in `tags.safetensors`) adds to the logits:
+
+- `ev_tap` (`events`, `ast`): LayerNorm per layer, both concatenated, linear + GELU, plus GELU(causal conv over 5 frames,
+  zeros before the first frame), one linear per head; per frame, before `ast` is pooled to seconds.
+- `head_pool`: LayerNorm per layer, a learned softmax mix per head, linear + GELU; `emo` and `ta_styles` take the mean over the
+  valid frames, `chg` stays per frame; then one linear per head.
+
+In a stream the utterance's own frames are used (the same rows as H), so the causal conv and the mean start at the utterance.
+Typed text and `arc_at2_tag_words` with caller-supplied H have no early layers: those heads run without the branches.
+
 ## What downstream parts receive
 
 One object per utterance (C: `arc_at2_hyp`, header `c/src/arc_at2_asr.h`; Python reference dumps: the same fields in

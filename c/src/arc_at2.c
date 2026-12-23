@@ -810,7 +810,8 @@ static arc_result* words_only(const wtime* ws, int nw, const char* text, float t
 
 static int head_out(const arc_at2* m, int h) { return h >= 0 && (!m->out_on || m->out_on[h]); }
 
-static arc_result* run_ex(arc_at2* m, const float* H, int T, const wtime* ws, int nw, const char* text, float t0, float t1,
+/* E: the encoder's early layers for models that read them (arc_at2_tags_run_early), or NULL */
+static arc_result* run_ex(arc_at2* m, const float* H, const float* E, int T, const wtime* ws, int nw, const char* text, float t0, float t1,
                           const arc_options* o, int hindi_beam, live_ctx* lc) {
   double tw0 = arc_time_ms();
   if (!m->tags) return words_only(ws, nw, text, t0, t1, tw0);
@@ -822,7 +823,7 @@ static arc_result* run_ex(arc_at2* m, const float* H, int T, const wtime* ws, in
   int *pc = NULL, *pw = NULL, nwk = 0;
   int L = arc_at2_tags_pieces(tg, words, nw, &pc, &pw, &nwk);
   arc_at2_tag_out to;
-  if (arc_at2_tags_run(tg, m->pool, H, T, T, pc, pw, L, 0, &to)) {
+  if (arc_at2_tags_run_early(tg, m->pool, H, E, T, T, pc, pw, L, 0, &to)) {
     arc_free(words), arc_free(pc), arc_free(pw);
     tag_err(ARC_E_RUNTIME);
     return NULL;
@@ -1028,12 +1029,12 @@ static arc_result* run_ex(arc_at2* m, const float* H, int T, const wtime* ws, in
   return arc_result_finish(R, t1 - t0, (float)(arc_time_ms() - tw0));
 }
 
-static arc_result* run(arc_at2* m, const float* H, int T, const wtime* ws, int nw, const char* text, float t0, float t1,
+static arc_result* run(arc_at2* m, const float* H, const float* E, int T, const wtime* ws, int nw, const char* text, float t0, float t1,
                        const arc_options* o) {
-  return run_ex(m, H, T, ws, nw, text, t0, t1, o, 0, NULL);
+  return run_ex(m, H, E, T, ws, nw, text, t0, t1, o, 0, NULL);
 }
 
-arc_result* arc_at2_tag_words(arc_at2* m, const float* H, int T, const arc_ext_word* w, int n, const arc_options* o) {
+static arc_result* tag_words(arc_at2* m, const float* H, const float* E, int T, const arc_ext_word* w, int n, const arc_options* o) {
   arc_clearerr();
   if (!m) FAIL_NULL(ARC_E_ARG, "arc_at2_tag_words: NULL model");
   if (n < 0 || (n > 0 && !w) || (H && T < 0)) FAIL_NULL(ARC_E_ARG, "arc_at2_tag_words: words NULL / n %d / T %d", n, T);
@@ -1050,10 +1051,14 @@ arc_result* arc_at2_tag_words(arc_at2* m, const float* H, int T, const arc_ext_w
   }
   float t1 = n ? w[n - 1].end : T * 0.08f;
   if (H && T * 0.08f > t1) t1 = T * 0.08f;
-  arc_result* r = run(m, H, H ? T : 0, ws, n, text, 0.0f, t1 > 0 ? t1 : 0, o);
+  arc_result* r = run(m, H, H ? E : NULL, H ? T : 0, ws, n, text, 0.0f, t1 > 0 ? t1 : 0, o);
   arc_free(ws);
   arc_free(text);
   return r;
+}
+
+arc_result* arc_at2_tag_words(arc_at2* m, const float* H, int T, const arc_ext_word* w, int n, const arc_options* o) {
+  return tag_words(m, H, NULL, T, w, n, o);
 }
 
 arc_result* arc_at2_tag_text(arc_at2* m, const char* text, const arc_options* o) {
@@ -1119,7 +1124,7 @@ arc_result* arc_at2_transcribe(arc_at2* m, const float* pcm, size_t n, const arc
   for (int i = 0; i < h->n_words; ++i) ew[i] = (arc_ext_word){h->words[i].text, h->words[i].start, h->words[i].end};
   /* the tag layer sees the frames covering the clip (the offline length), not the tail padding */
   arc_result* r;
-  if (m->tags) r = arc_at2_tag_words(m, h->H, h->T_audio < h->T ? h->T_audio : h->T, ew, h->n_words, o);
+  if (m->tags) r = tag_words(m, h->H, h->E, h->T_audio < h->T ? h->T_audio : h->T, ew, h->n_words, o);
   else {
     wtime* ws = arc_malloc(sizeof(wtime) * (size_t)(h->n_words + 1));
     for (int i = 0; i < h->n_words; ++i) ws[i] = (wtime){h->words[i].text, h->words[i].start, h->words[i].end};
@@ -1189,6 +1194,16 @@ static arc_at2_asr* at2_asr(arc_at2* m) {
     m->asr_tried = 1;
     m->asr = arc_at2_asr_create(p, m->lookahead[0] ? m->lookahead : NULL, m->threads, err, sizeof err);
     if (!m->asr) arc_seterr_code(ARC_E_MODEL, "ASR (%s): %s", p, err);
+    else if (m->tags) {   /* the tag layer's early-layer branches read exactly the layers asr/ exports */
+      const int *lt = NULL, *la = NULL;
+      int nt = arc_at2_tags_early(m->tags, &lt), na = arc_at2_asr_early((arc_at2_asr*)m->asr, &la);
+      if (nt && (nt != na || memcmp(lt, la, sizeof(int) * (size_t)nt))) {
+        arc_at2_asr_destroy((arc_at2_asr*)m->asr);
+        m->asr = NULL;
+        arc_seterr_code(ARC_E_MODEL, "%s: tags/ reads early encoder layers asr/ does not export (asr/config.json "
+                                     "early_layers): asr/ and tags/ come from different model bundles", m->dir);
+      }
+    }
   } else if (!m->asr)
     arc_seterr_code(ARC_E_MODEL, "the v2 ASR failed to load earlier (see the first error; arc_at2_set_lookahead retries)");
   return (arc_at2_asr*)m->asr;
@@ -1343,7 +1358,7 @@ static arc_result* tag_open(arc_at2_stream* s, const uwords* u, int hb, int disp
     s->lc.edge = (float)arc_at2_asr_stream_audio_s(s->as);
     lc = &s->lc;
   }
-  return run_ex(s->m, H, H ? f1 - f0 : 0, u->wt, u->n, u->text, f0 * 0.08f, f1 * 0.08f, &o, hb, lc);
+  return run_ex(s->m, H, H ? arc_at2_asr_stream_E(s->as, f0) : NULL, H ? f1 - f0 : 0, u->wt, u->n, u->text, f0 * 0.08f, f1 * 0.08f, &o, hb, lc);
 }
 
 static void emit(arc_at2_stream* s, int kind, const uwords* u, const arc_result* r, const char* hi, const char* st, float ms) {
@@ -1554,7 +1569,7 @@ static void moon_utt(arc_at2_stream* s, long a, long b, int final) {
       o.events = !s->c.no_events;
       o.trunk = 1;
       int hb = s->c.hindi != ARC_AT2_HINDI_OFF && s->m->hindi ? s->c.hindi_beam : -1;
-      r = run_ex(s->m, H, T, ws, nw, text, off, off + T * 0.08f, &o, hb, NULL);
+      r = run_ex(s->m, H, NULL, T, ws, nw, text, off, off + T * 0.08f, &o, hb, NULL);
       arc_free(ws);
     }
     moon_emit(s, ARC_AT2_OUT_FINAL, ew, nw, text, r, (float)(arc_time_ms() - t0));

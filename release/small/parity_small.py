@@ -11,7 +11,9 @@ shipped files exactly. PyTorch side: the training code's modules on the checkpoi
   Full: python release/small/parity_small.py --backbone full --release REL --split SPLIT --code V6CODE \\
             --asr-ref REF_DIR --manifest dev200/manifest.jsonl --out parity_full.json
         REF_DIR = c/tools/dump_at2_asr.py --nemo SPLIT/arc_full_asr.nemo --att 70,13 (NeMo cache-aware streaming, greedy RNNT):
-        its text, and its streamed encoder output H for the TagLayer.
+        its text, and its streamed encoder output H for the TagLayer. A checkpoint with early-layer branches
+        (ev_tap, head_pool) also needs dump_at2_asr.py --early 2 5; the branches are the training code's own modules
+        (ev_tap.py EvTap, head_pool.py HeadPool), added to the logits as their attach() does.
 
 The TagLayer always reads the C side's words (so head differences measure the tag layer and its input frames, not word
 differences) at vertical = generic, no context. Reported per model: words identical (after normalisation), WER of C vs
@@ -97,6 +99,18 @@ def main():
     miss, unexp = tl.load_state_dict(ck["tag"], strict=False)
     assert not miss and not unexp, (miss[:4], unexp[:4])
     tl.eval()
+    ev = hpool = None
+    if ck.get("ev_tap"):
+        import ev_tap as EVT
+        q = ck["ev_tap_cfg"]
+        ev = EVT.EvTap(q["d_enc"], q["heads"], d=q["d"], k=q["k"], grad_scale=q["grad_scale"]).eval()
+        ev.load_state_dict(ck["ev_tap"], strict=True)
+    if ck.get("head_pool"):
+        import head_pool as HPL
+        q = ck["head_pool_cfg"]
+        hpool = HPL.HeadPool(q["d_enc"], q["heads"], d=q["d"], grad_scale=q["grad_scale"]).eval()
+        hpool.load_state_dict(ck["head_pool"], strict=True)
+    early = {h: 0.0 for m_ in (ev, hpool) if m_ for h in m_.out}
     tj = json.load(open(os.path.join(a.release, "tags", "tags.json")))
     kinds = {h["name"]: h["kind"] for h in tj["heads"]}
     labs = {h["name"]: h.get("labels") or [] for h in tj["heads"]}
@@ -194,6 +208,16 @@ def main():
             else:
                 out = tl(enc=enc, enc_len=el, B=1)
             lg = tl.logits(out)
+            if (ev or hpool) and enc.shape[-1]:
+                tp_ = [t_[None] for t_ in torch.from_numpy(z["E"][:Tc]).float().split(c["d_enc"], -1)]
+                add = {}
+                if ev:
+                    add.update(ev(tp_))
+                if hpool:
+                    add.update(hpool(tp_, torch.ones(1, Tc, dtype=torch.bool)))
+                for k_, v_ in add.items():
+                    lg[k_] = lg[k_] + v_
+                    early[k_] = max(early[k_], float(v_.abs().max()))
         a_, b_, rf = norm(ctext), norm(ttext), norm(r.get("ref", ""))
         same += int(a_ == b_)
         e_ct += edits(b_, a_)
@@ -239,6 +263,7 @@ def main():
     s = dict(backbone=a.backbone, release=a.release, n=len(res), words_identical=same,
              wer_c_vs_torch=round(e_ct / max(1, n_t), 4), wer_c_vs_ref=round(e_cr / max(1, n_r), 4),
              wer_torch_vs_ref=round(e_tr / max(1, n_r), 4),
+             early_branch_max_logit={k: round(v, 3) for k, v in early.items()} or None,
              head_max_abs=round(worst[0][1], 5) if worst else None, head_max_abs_by_head={k: round(v, 5) for k, v in worst},
              cls_argmax_agree={k: f"{cls_same[k]}/{cls_n[k]}" for k in sorted(cls_n)},
              word_tag_argmax_agree=f"{wt_same}/{wt_n}",

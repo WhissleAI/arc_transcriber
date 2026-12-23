@@ -30,7 +30,7 @@ extern "C" {
  * counts); new functions alone do not change it. A binding generated from this header should compare it with
  * arc_abi_version() of the library it loads. ARC_VERSION is for people (logs). */
 #define ARC_ABI_VERSION 2
-#define ARC_VERSION "1.7.0"
+#define ARC_VERSION "1.8.0"
 int arc_abi_version(void);
 const char* arc_version(void);
 
@@ -670,7 +670,9 @@ int arc_at2_set_names(arc_at2* m, const arc_name_entry* names, int n);
 arc_result* arc_at2_transcribe(arc_at2* m, const float* pcm, size_t n, const arc_options* opt);
 /* Typed text (split on spaces): the text path (no audio heads). */
 arc_result* arc_at2_tag_text(arc_at2* m, const char* text, const arc_options* opt);
-/* Another recogniser's words with the v2 encoder frames H [T, 1024] (H NULL: words only). */
+/* Another recogniser's words with the v2 encoder frames H [T, 1024] (H NULL: words only). A 1step Arc Full that reads
+ * early encoder layers (tags.json "early") gets only the last layer here, so its sound-event, emotion, style and
+ * speaker-change heads run without that branch and are weaker; arc_at2_transcribe and streams use it. (1.8.0) */
 arc_result* arc_at2_tag_words(arc_at2* m, const float* H, int T, const arc_ext_word* words, int n, const arc_options* opt);
 
 /* One v2 head's read-out for an utterance (heads and labels: c/README.md "Arc Transcriber v2 tags"). */

@@ -17,6 +17,9 @@ pad_and_drop_preencoded=False (re-implemented in chunks() below: that module nee
                   H_offline [T', d] (one full-sequence encoder pass with the same attention context, as the PyTorch
                   evaluation feeds the tag layer), ids, frames, logp
 
+                  with --early 2 5: E [T, 2 d] / E_offline, those layers' outputs (0-based) side by side, frame for frame
+                  with H (taken by forward hooks, as the trainer's early-layer branches read them)
+
 The greedy pass over the concatenated H (prediction net + joint) must give NeMo's streamed tokens; the script checks.
 Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see LICENSE.
 """
@@ -100,6 +103,7 @@ def main():
     ap.add_argument("--offline_only", action="store_true", help="only the full-sequence pass and its greedy transcript")
     ap.add_argument("--tail_pad_s", type=float, default=0.5, help="silence appended before streaming, so the last words' "
                     "frames are encoded with their lookahead and the last (dropped) short chunk holds only silence")
+    ap.add_argument("--early", nargs="*", type=int, default=[], help="also dump the outputs of these encoder layers")
     a = ap.parse_args()
     torch.set_num_threads(a.threads)
     import soundfile as sf
@@ -120,13 +124,19 @@ def main():
     root = os.path.dirname(os.path.abspath(a.manifest))
     rows = [json.loads(l) for l in open(a.manifest) if l.strip()]
 
-    rec = {}
+    rec, cur = {}, {}
+    for q in a.early:
+        m.encoder.layers[q].register_forward_hook(lambda _m, _i, o, q=q: cur.__setitem__(q, (o[0] if isinstance(o, tuple) else o).detach()))
     orig = m.encoder.cache_aware_stream_step
 
     def step(*args, **kw):                                  # record each chunk's encoder output
         r = orig(*args, **kw)
         enc, enc_len = r[0], r[1]
         rec["H"].append(enc[0, :, :int(enc_len[0])].T.clone())
+        if a.early:
+            n_ = int(enc_len[0])
+            assert all(cur[q].shape[1] >= n_ for q in a.early), [cur[q].shape for q in a.early]
+            rec["E"].append(torch.cat([cur[q][0, :n_] for q in a.early], -1).clone())
         rec["chunks"].append([int(kw["processed_signal"].shape[-1]), int(enc_len[0])])
         return r
     m.encoder.cache_aware_stream_step = step
@@ -138,7 +148,7 @@ def main():
         w, sr = sf.read(os.path.join(root, r["wav"]), dtype="float32", always_2d=True)
         w = w.mean(1)
         assert sr == 16000, r["wav"]
-        rec.update(H=[], chunks=[])
+        rec.update(H=[], E=[], chunks=[])
         wp = np.concatenate([w, np.zeros(int(round(a.tail_pad_s * 16000)), np.float32)])
         with torch.inference_mode():
             M0, ml0 = m.preprocessor(input_signal=torch.from_numpy(w).unsqueeze(0), length=torch.tensor([len(w)]))
@@ -161,10 +171,12 @@ def main():
             nemo_ids = [int(x) for x in prev_h[0].y_sequence] if prev_h and prev_h[0] is not None else []
             H = torch.cat(rec["H"], 0) if rec["H"] else torch.zeros(0, m.encoder.d_model)
             ids, frames, logp = greedy(m, H, max_sym)
-            Hoff, off = None, None
+            Hoff, off, Eoff = None, None, None
             if not a.no_offline:                             # the evaluation's offline pass: unpadded, length n // hop
                 Ho, ol = m.encoder(audio_signal=M0, length=ml0)
                 Ho = Ho[0, :, :int(ol[0])].T.contiguous()
+                if a.early:
+                    Eoff = torch.cat([cur[q][0, :Ho.shape[0]] for q in a.early], -1).clone().numpy()
                 Hoff = Ho.numpy()
                 oi, of, _ = greedy(m, Ho, max_sym)
                 off = dict(text=" ".join(x["text"] for x in words_of(m, oi, of)), ids=oi, frames=of)
@@ -180,6 +192,10 @@ def main():
         fo.write(json.dumps(out, ensure_ascii=False) + "\n"); fo.flush()
         z = dict(mel=np.ascontiguousarray(mel.numpy(), np.float32), H=np.ascontiguousarray(H.numpy(), np.float32), ids=np.asarray(ids, np.int32),
                  frames=np.asarray(frames, np.int32), logp=np.asarray(logp, np.float32))
+        if a.early and rec["E"]:
+            z["E"] = np.ascontiguousarray(torch.cat(rec["E"], 0).numpy(), np.float32)
+        if Eoff is not None:
+            z["E_offline"] = np.ascontiguousarray(Eoff, np.float32)
         if Hoff is not None:
             z["H_offline"] = np.ascontiguousarray(Hoff, np.float32)
         np.savez(os.path.join(a.out, r["uid"] + ".npz"), **z)
