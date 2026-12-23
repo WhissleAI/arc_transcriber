@@ -101,6 +101,18 @@ This happens when the head has no dev labels on that path: `intent_lg`, `slurp`,
 For `tt_informal`, temperature alone cannot fix ECE. The head was trained class-balanced, so its base rate is off, and a temperature does not move a base rate.
 The text path and every head are in `calibration.json` (`dev` per head).
 
+### `fit --strict` (1step Arc Full, 2.1+)
+
+The dev labels for the newer heads are often few, or synthetic speech only, and a cutoff fitted on synthetic speech does not carry over to real speech. `--strict` therefore ships a cutoff only when it is supported, and otherwise keeps the raw rule (argmax / 0.5) instead of switching the head off:
+
+- at least `--min_pos` (30) positives, and as many on real speech (items carry `real`);
+- F1 up by `--min_gain` in two-fold cross-validation inside the fit data (items carry `fold`: whole recordings or sentences), no loss on real speech, precision 0.5 and recall 0.3 or better;
+- labels named in `--keep` (default: every scam label) always stay at 0.5;
+- word classes with fewer positives than `--min_pos` need p >= 0.5;
+- a temperature is kept only if it lowers the cross-validated NLL; `cls` / `soft` heads get no abstain cutoff.
+
+Fit on one half of dev and run `eval --no_abstain` on the other half.
+
 ## Test, evaluated once
 
 The test set is `eval_test_v3`: the frozen test split, 13 sources, at most 600 items each, 6.9k items.

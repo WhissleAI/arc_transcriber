@@ -27,6 +27,8 @@ def variant(tmp, asr=None, tags=None, edit=None):
     d.mkdir()
     for f in ("MANIFEST.json",):
         (d / f).write_text((pathlib.Path(MODEL) / f).read_text())
+    if (pathlib.Path(MODEL) / "calibration.json").exists():
+        (d / "calibration.json").symlink_to((pathlib.Path(MODEL) / "calibration.json").resolve())
     for part, src in (("asr", asr or MODEL), ("tags", tags or MODEL)):
         (d / part).mkdir()
         for f in (pathlib.Path(src) / part).iterdir():
@@ -86,3 +88,35 @@ def test_branches_change_only_their_heads(tmp_path):
     diff = {k for k in a.heads if not np.array_equal(np.asarray(a.heads[k].p), np.asarray(b.heads[k].p))}
     assert diff == set(HEADS) & set(a.heads), diff
     assert all(np.array_equal(np.asarray(ta.heads[k].p), np.asarray(tb.heads[k].p)) for k in ta.heads)   # typed text: no branch
+
+
+def no_words():
+    rng = np.random.default_rng(0)
+    return {"empty": np.zeros(0, np.float32), "one sample": np.zeros(1, np.float32), "silence": np.zeros(16000 * 3, np.float32),
+            "noise": (rng.standard_normal(16000 * 3) * 0.1).astype(np.float32), "hum": 0.2 * np.sin(np.arange(48000, dtype=np.float32) * 0.0236)}
+
+
+def check_finite(utts):
+    for u in utts:
+        for h, v in u.heads.items():
+            p = np.asarray(v.p, np.float64)
+            assert np.isfinite(p).all(), h
+            if v.kind != "reg" and p.size:
+                assert p.min() >= -1e-6 and p.max() <= 1 + 1e-6, h
+
+
+@pytest.mark.parametrize("name", list(no_words()))
+def test_no_words_gives_finite_scores(name):
+    """a clip with no recognised words: every score is finite, alone, in a stream and around speech, and speech after it is unchanged
+    (PyTorch on CPU gives NaN for such a clip when it is batched with clips that have words; the library runs one clip at a time)"""
+    x, sp = no_words()[name], arc_at2.read_wav(str(WAV))[:16000 * 4].astype(np.float32)
+    raw = lambda r: [(u.text, {h: np.asarray(v.p).tobytes() for h, v in u.heads.items()}) for u in r.utterances]
+    with arc_at2.Model(MODEL, components=["asr", "tags"]) as m:
+        ref = raw(m.transcribe(sp))
+        check_finite(m.transcribe(x).utterances)
+        assert raw(m.transcribe(sp)) == ref
+        for z in (x, np.concatenate([x, sp, x])):
+            with m.stream(live_tags=True) as s:
+                out = [q for i in range(0, len(z), 1600) for q in s.push(z[i:i + 1600])] + list(s.finish())
+            for q in out:
+                check_finite(q.result.utterances if q.result else ())

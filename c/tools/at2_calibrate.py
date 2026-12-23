@@ -12,6 +12,13 @@ fit (dev only): per head and per path (audio = model's own words + encoder frame
       cls / soft : show the argmax only if p_max >= threshold (abstain), threshold max macro-F1 (abstain = no prediction)
       mbin (safety) and tox : precision target (0.8); a label / head stays OFF unless dev reaches it with enough support
   * dev metrics before (raw argmax / 0.5) and after.
+fit --strict (small bundles, 2.1+): a cutoff is shipped only when the dev data can carry it. Everything else keeps the raw rule
+(argmax / 0.5) instead of being switched off. For each head / label:
+  * under --min_pos positives (default 30), or named in --keep: raw rule. Word classes under --min_pos need p >= 0.5;
+  * otherwise the max-F1 cutoff, and only with --min_pos positives on real speech too (items with "real"; cutoffs fitted on
+    synthetic speech do not carry over), and only if it holds up in two-fold cross-validation inside the fit data (folds = the
+    items' "fold", whole recordings / sentences): F1 up by --min_gain, F1 on real speech not lower, precision >= 0.5, recall >= 0.3;
+  * the temperature is kept only if it lowers the cross-validated NLL. cls / soft heads get a temperature and no abstain cutoff.
 eval: the same metrics + ECE (15 bins) / reliability before and after, on a dump never used for fitting.
 """
 import argparse, json, pickle, time
@@ -68,7 +75,7 @@ def collect(d, head, kind):
         o["m"] = np.concatenate(M)
     if kind in ("bin", "wbin"):
         o = {k: v.reshape(-1) for k, v in o.items()}
-    elif kind == "soft_mb" and "m" in o:
+    elif kind == "soft_mb" and "m" in o and o["m"].shape != o["lg"].shape:
         o["m"] = np.broadcast_to(o["m"][:, :1], o["lg"].shape).copy()
     return o
 
@@ -114,7 +121,7 @@ def word_pred(p, thr):
     """p [N, n] calibrated; class 0 = none"""
     c = 1 + p[:, 1:].argmax(1)
     pc = p[np.arange(len(p)), c]
-    return np.where(pc >= thr, c, 0)
+    return np.where(pc >= (thr if np.isscalar(thr) else np.asarray(thr)[c]), c, 0)
 
 
 def word_f1(pred, g):
@@ -175,7 +182,7 @@ def head_eval(kind, data, T, rule, vocab=None):
     out = {}
     if kind == "word":
         p = softmax(lg, T)
-        thr = rule["threshold"] if rule and not rule.get("off") else (1.01 if rule and rule.get("off") else None)
+        thr = (1.01 if rule.get("off") else rule.get("thresholds", rule.get("threshold"))) if rule else None
         pred = p.argmax(1) if thr is None else word_pred(p, thr)
         P, R, F = word_f1(pred, g.astype(int))
         out.update(precision=round(P, 4), recall=round(R, 4), f1=round(F, 4), n_words=int(len(g)), n_pos=int((g > 0).sum()),
@@ -367,6 +374,116 @@ def fit(A):
     print("wrote", A.out)
 
 
+def rows_meta(d, head, kind):
+    """fold and real flag of every row collect() returns, same order"""
+    F, R = [], []
+    for x in d["items"]:
+        e = x["h"].get(head)
+        if e is None or "g" not in e:
+            continue
+        k = int((e["m"] > 0).sum()) if kind in ("word", "wbin") else 1
+        if not k:
+            continue
+        F += [int(x["fold"])] * k; R += [bool(x.get("real", True))] * k
+    return np.array(F), np.array(R)
+
+
+def cv_T(kind, lg, g, m, fold):
+    """temperature on all rows, kept only if it lowers the two-fold cross-validated NLL"""
+    raw = cal = 0.0
+    for f in (0, 1):
+        a, b = fold != f, fold == f
+        if a.sum() < 25 or b.sum() < 25:
+            return 1.0
+        sub = lambda s: None if m is None else m[s]
+        T = fit_T(kind, lg[a], g[a], sub(a))[0]
+        raw += nll(kind, lg[b], g[b], 1.0, sub(b)) * b.sum(); cal += nll(kind, lg[b], g[b], T, sub(b)) * b.sum()
+    return round(fit_T(kind, lg, g, m)[0], 4) if cal < raw else 1.0
+
+
+def strict_gate(predict, score, best, y, fold, real, min_pos, min_gain):
+    """predict(threshold or None = raw rule) -> prediction per row; score(pred, rows) -> (P, R, F1); best(rows) -> threshold"""
+    n_real = int((y[real] > 0).sum())
+    if n_real < min_pos:
+        return None, f"raw rule: {n_real} positives on real speech, under {min_pos}"
+    raw = predict(None); cv = raw.copy()
+    for f in (0, 1):
+        t = best(fold != f); cv[fold == f] = predict(t)[fold == f]
+    every = np.ones(len(y), bool); f0, (P, R, f1) = score(raw, every)[2], score(cv, every)
+    r0, r1 = score(raw, real)[2], score(cv, real)[2]
+    if f1 < f0 + min_gain:
+        return None, f"raw rule: cross-validated F1 {f1:.3f} against {f0:.3f}"
+    if r1 < r0:
+        return None, f"raw rule: on real speech cross-validated F1 {r1:.3f} against {r0:.3f}"
+    if P < 0.5 or R < 0.3:
+        return None, f"raw rule: no usable cutoff, cross-validated precision {P:.2f} recall {R:.2f}"
+    return float(best(every)), f"cross-validated F1 {f0:.3f} -> {f1:.3f}, real speech {r0:.3f} -> {r1:.3f} ({n_real} positives)"
+
+
+def fit_head_strict(kind, d, h, vocab, A):
+    data = collect(d, h, kind); lg, g, m = data["lg"], data["g"], data.get("m"); fold, real = rows_meta(d, h, kind)
+    mT = m if kind in ("mbin", "soft_mb") else None
+    keep = [k.lower() for k in A.keep.split(",") if k]; kept = lambda n: any(k in n.lower() for k in keep)
+    if kind in ("cls", "soft"):
+        return {"T": cv_T(kind, lg, g, None, fold), "n": int(len(g))}
+    if kind == "word":
+        y = g.astype(int); cnt = np.bincount(y, minlength=lg.shape[1])
+        if cnt[1:].sum() < A.min_pos:
+            return {"T": 1.0, "n_pos": int(cnt[1:].sum()), "note": f"raw rule: under {A.min_pos} positives"}
+        T = cv_T(kind, lg, g, None, fold); p = softmax(lg, T)
+        few = np.array([c < A.min_pos for c in cnt]); vec = lambda t: np.where(few, np.maximum(t, 0.5), t)
+        top = 1 + p[:, 1:].argmax(1); p_top = p[np.arange(len(p)), top]
+        predict = lambda t: p.argmax(1) if t is None else np.where(p_top >= vec(t)[top], top, 0)
+        score = lambda q, s: word_f1(q[s], y[s]); P = {t: predict(t) for t in THR}
+        best = lambda s: max(THR, key=lambda t: score(P[t], s)[2])
+        t, why = strict_gate(predict, score, best, y, fold, real, A.min_pos, A.min_gain)
+        r = {"T": T, "n_pos": int(cnt[1:].sum()), "note": why}
+        if t is not None:
+            r["thresholds"] = [round(float(v), 4) for v in vec(t)]; r["thresholds"][0] = 0.0; r["threshold"] = t
+            r["classes_at_least_0.5"] = [int(c) for c in np.where(few)[0] if c]
+        return r
+    if lg.ndim == 1:
+        lg, g, m = lg[:, None], g[:, None], None       # collect() keeps labelled rows only
+    mm = np.ones(lg.shape, bool) if m is None else np.broadcast_to(m > 0, lg.shape)
+    n_pos = [int(((g[:, c] >= 0.5) & mm[:, c]).sum()) for c in range(lg.shape[1])]
+    T = cv_T(kind, data["lg"], data["g"], mT, fold) if max(n_pos) >= A.min_pos else 1.0
+    P = sigmoid(lg, T); th, notes = [], {}
+    for c in range(lg.shape[1]):
+        nm = f"{h}.{vocab[c] if vocab and c < len(vocab) else c}"; s = mm[:, c]
+        if kept(nm) or n_pos[c] < A.min_pos:
+            th.append(0.5); notes[nm] = "0.5: " + ("kept by request" if kept(nm) else f"{n_pos[c]} positives, under {A.min_pos}"); continue
+        p, y = P[s, c], (g[s, c] >= 0.5).astype(int)
+        predict = lambda t: (p >= (0.5 if t is None else t)).astype(int)
+        score = lambda q, k: bin_f1(q[k], y[k] > 0, 0.5)
+        best = lambda k: max(THR, key=lambda t: bin_f1(p[k], y[k] > 0, t)[2])
+        t, why = strict_gate(predict, score, best, y, fold[s], real[s], A.min_pos, A.min_gain)
+        th.append(0.5 if t is None else t); notes[nm] = f"{n_pos[c]} positives, {why}"
+    r = {"T": T, "n_pos": n_pos, "notes": notes}
+    if kind in ("bin", "wbin"):
+        r["threshold"] = th[0]
+    else:
+        r["thresholds"] = th
+    return r
+
+
+def fit_strict(A):
+    C = {"format": "arc-at2-calibration", "version": 1, "created": time.strftime("%Y-%m-%d"), "fit_on": A.fit_on, "model": A.model,
+         "rules": {"method": f"strict: cutoffs only with >= {A.min_pos} positives (real speech too) and a cross-validated gain, else argmax / 0.5",
+                   "word": "tag class c* = argmax_{c>=1} p_c only if calibrated p_c* >= thresholds[c*]; without thresholds: argmax",
+                   "wbin|bin|soft_mb|mbin": "calibrated p >= threshold", "T": "probabilities = softmax / sigmoid(logit / T)"}, "paths": {}}
+    for path in ("audio", "text"):
+        d = load(A.dump, path); ph = {}
+        for h, kind in d["heads"].items():
+            if kind not in WORD + SIG + ("cls", "soft"):
+                continue
+            data = collect(d, h, kind)
+            if data is None or len(data["g"]) < 50:
+                ph[h] = {"T": 1.0, "uncalibrated": True, "note": "no dev labels on this path"}; continue
+            ph[h] = fit_head_strict(kind, d, h, d["vocab"].get(h), A)
+        C["paths"][path] = {"heads": ph}
+    json.dump(C, open(A.out, "w"), indent=1); print("wrote", A.out)
+
+
 def evaluate(A):
     C = json.load(open(A.calib))
     out = {}
@@ -377,7 +494,7 @@ def evaluate(A):
             r = C["paths"][path]["heads"].get(h)
             if r is None or r.get("uncalibrated"):
                 continue
-            if h == "tox":
+            if h == "tox" and not C.get("rules", {}).get("method"):
                 res[h] = tox_proxy(d)
                 continue
             data = collect(d, h, kind)
@@ -401,6 +518,10 @@ if __name__ == "__main__":
     ap.add_argument("--dump", required=True); ap.add_argument("--out", required=True)
     ap.add_argument("--calib"); ap.add_argument("--report")
     ap.add_argument("--no_abstain", action="store_true", help="eval: cls / soft heads without the abstain threshold (libarc's default)")
+    ap.add_argument("--strict", action="store_true", help="fit: ship a cutoff only where the dev data supports it (see above)")
+    ap.add_argument("--min_pos", type=int, default=30); ap.add_argument("--min_gain", type=float, default=0.01)
+    ap.add_argument("--keep", default="scam", help="fit --strict: comma list, labels whose head.LABEL contains one of these stay at 0.5")
+    ap.add_argument("--model", default="Arc Transcriber v2"); ap.add_argument("--fit_on", default="dev split only")
     A = ap.parse_args()
-    fit(A) if A.cmd == "fit" else evaluate(A)
+    fit_strict(A) if A.cmd == "fit" and A.strict else fit(A) if A.cmd == "fit" else evaluate(A)
 # Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see LICENSE.

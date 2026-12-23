@@ -226,7 +226,12 @@ static void with_weights(const char* dir, const char* wav) {
     CHECK(nh == 2 && !strcmp(h2[0].head, "ent") && !strcmp(h2[1].head, "intent2"), "2 heads reported, got %d", nh);
     const arc_utt* fu = &full->utts[0];
     const arc_utt* su = &r->utts[0];
-    int ok = su->n_tags > 0 && su->n_tags <= fu->n_tags;   /* the full run lists the ent spans first */
+    int n_ent = 0;   /* the full run lists the ent spans first; a model may find none in this text, so the scores are compared too */
+    while (n_ent < fu->n_tags && !strncmp(fu->tags[n_ent].tag, "entity.", 7)) ++n_ent;
+    int ok = su->n_tags == n_ent;
+    for (int k = 0; k < nh_full; ++k)
+      if (!strcmp(hd[k].head, "ent"))
+        ok = ok && hd[k].rows == h2[0].rows && hd[k].n == h2[0].n && !memcmp(hd[k].p, h2[0].p, sizeof(float) * (size_t)hd[k].rows * hd[k].n);
     for (int i = 0; ok && i < su->n_tags; ++i)
       ok = !strcmp(su->tags[i].tag, fu->tags[i].tag) && su->tags[i].word_begin == fu->tags[i].word_begin &&
            su->tags[i].word_end == fu->tags[i].word_end;
