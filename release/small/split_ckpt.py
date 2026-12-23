@@ -24,7 +24,7 @@ def sha256(p, bs=1 << 22):
     return h.hexdigest()
 
 
-TAG_KEYS = ("tag", "tag_cfg", "head_dims", "vocab", "zstats", "linker", "linker_cfg", "step")
+TAG_KEYS = ("tag", "tag_cfg", "head_dims", "vocab", "zstats", "linker", "linker_cfg", "ev_tap", "ev_tap_cfg", "head_pool", "head_pool_cfg", "step")
 SKIP = ("opt", "cycle", "rng", "created")
 
 

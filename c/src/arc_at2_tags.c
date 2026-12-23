@@ -14,7 +14,28 @@ typedef struct {
   const arc_mat *qkv, *o, *l1, *l2;
 } tlayer;
 
+#define MAX_EARLY 4
+
+/* early-layer branches (tags.json "early"; weights ev_tap.* and head_pool.* in tags.safetensors) */
+typedef struct {
+  int n, layer[MAX_EARLY];
+  /* sound events: LayerNorm per layer -> concat -> linear + GELU -> + GELU(causal conv, k frames) -> one linear per head */
+  int ev, ev_d, ev_k;
+  const float *ev_nw[MAX_EARLY], *ev_nb[MAX_EARLY], *ev_inb, *ev_cb;
+  const arc_mat *ev_in, *ev_c;      /* [d, n * d_enc]; [d, k * d]: the oldest frame's d columns first */
+  /* pooled heads: LayerNorm per layer -> softmax mix -> linear + GELU -> mean over the valid frames (frame heads: none)
+   * -> linear */
+  int hp, hp_d;
+  const float *hp_nw[MAX_EARLY], *hp_nb[MAX_EARLY];
+  /* per head of the model: the branch output layer(s), NULL when the head has no such branch */
+  const arc_mat **ev_o, **hp_p, **hp_o;
+  const float **ev_ob, **hp_pb, **hp_ob;
+  float* hp_mix;                    /* [heads, n] softmaxed */
+  unsigned char* hp_frame;
+} early_t;
+
 struct arc_at2_tags {
+  early_t e;
   arc_weights* w;
   arc_json* cfg;
   arc_at2_spm* spm;
@@ -60,6 +81,115 @@ static int load_layer(arc_weights* w, const char* pre, int D, int FF, tlayer* L)
 }
 
 static double jnum(const arc_json* o, const char* k, double d) { return arc_json_num(arc_json_get(o, k), d); }
+
+static int head_idx(const arc_at2_tags* t, const char* name) {
+  for (int i = 0; i < t->nh; ++i)
+    if (!strcmp(t->heads[i].name, name)) return i;
+  return -1;
+}
+
+static int is_frame_kind(arc_at2_kind k) { return k == ARC_AT2_FRAME || k == ARC_AT2_SEC || k == ARC_AT2_FBIN; }
+
+/* tags.json "early" (optional) */
+static int load_early(arc_at2_tags* t) {
+  const arc_json* ej = arc_json_get(t->cfg, "early");
+  if (!ej) return 0;
+  early_t* e = &t->e;
+  arc_weights* w = t->w;
+  if ((int)jnum(ej, "version", 0) != 1) {
+    arc_seterr("tags.json: early-layer branches version %d, this libarc knows version 1: update libarc", (int)jnum(ej, "version", 0));
+    return -1;
+  }
+  const arc_json* lj = arc_json_get(ej, "layers");
+  while (arc_json_at(lj, e->n)) {
+    if (e->n == MAX_EARLY) {
+      arc_seterr("tags.json: more than %d early layers", MAX_EARLY);
+      return -1;
+    }
+    e->layer[e->n] = (int)arc_json_num(arc_json_at(lj, e->n), -1);
+    e->n++;
+  }
+  size_t nh = (size_t)t->nh + 1;
+  e->ev_o = arc_calloc(sizeof *e->ev_o * nh), e->ev_ob = arc_calloc(sizeof *e->ev_ob * nh);
+  e->hp_p = arc_calloc(sizeof *e->hp_p * nh), e->hp_pb = arc_calloc(sizeof *e->hp_pb * nh);
+  e->hp_o = arc_calloc(sizeof *e->hp_o * nh), e->hp_ob = arc_calloc(sizeof *e->hp_ob * nh);
+  e->hp_mix = arc_calloc(sizeof(float) * nh * MAX_EARLY);
+  e->hp_frame = arc_calloc(nh);
+  if (!e->n || !e->ev_o || !e->ev_ob || !e->hp_p || !e->hp_pb || !e->hp_o || !e->hp_ob || !e->hp_mix || !e->hp_frame) {
+    if (!e->n) arc_seterr("tags.json: early without layers");
+    return -1;
+  }
+#define F(f, n, ...) if (!(f = arc_weights_f32(w, arc_namef(__VA_ARGS__), n))) return -1
+#define M(f, o, k, ...) if (!(f = arc_weights_mat(w, arc_namef(__VA_ARGS__), o, k))) return -1
+  const arc_json* b = arc_json_get(ej, "ev_tap");
+  if (b) {
+    int d = e->ev_d = (int)jnum(b, "d", 0), k = e->ev_k = (int)jnum(b, "k", 0);
+    if (d < 1 || k < 1 || k > 64) {
+      arc_seterr("tags.json: early.ev_tap d %d k %d", d, k);
+      return -1;
+    }
+    for (int i = 0; i < e->n; ++i) {
+      F(e->ev_nw[i], t->d_enc, "ev_tap.norm.%d.weight", i);
+      F(e->ev_nb[i], t->d_enc, "ev_tap.norm.%d.bias", i);
+    }
+    M(e->ev_in, d, e->n * t->d_enc, "ev_tap.inp.weight");
+    F(e->ev_inb, d, "ev_tap.inp.bias");
+    M(e->ev_c, d, k * d, "ev_tap.conv.weight");
+    F(e->ev_cb, d, "ev_tap.conv.bias");
+    const arc_json* hs = arc_json_get(b, "heads");
+    for (int i = 0; arc_json_at(hs, i); ++i) {
+      const char* nm = arc_json_str(arc_json_at(hs, i), "");
+      int h = head_idx(t, nm);
+      if (h < 0 || !is_frame_kind(t->heads[h].kind)) {
+        arc_seterr("tags.json: early.ev_tap head %s is not a frame head of this model", nm);
+        return -1;
+      }
+      M(e->ev_o[h], t->heads[h].n, d, "ev_tap.out.%s.weight", nm);
+      F(e->ev_ob[h], t->heads[h].n, "ev_tap.out.%s.bias", nm);
+    }
+    e->ev = 1;
+  }
+  if ((b = arc_json_get(ej, "head_pool"))) {
+    int d = e->hp_d = (int)jnum(b, "d", 0);
+    if (d < 1) {
+      arc_seterr("tags.json: early.head_pool d %d", d);
+      return -1;
+    }
+    for (int i = 0; i < e->n; ++i) {
+      F(e->hp_nw[i], t->d_enc, "head_pool.norm.%d.weight", i);
+      F(e->hp_nb[i], t->d_enc, "head_pool.norm.%d.bias", i);
+    }
+    const arc_json* hs = arc_json_get(b, "heads");
+    for (int i = 0; arc_json_at(hs, i); ++i) {
+      const char* nm = arc_json_str(arc_json_at(hs, i), "");
+      int h = head_idx(t, nm), fr = h >= 0 && is_frame_kind(t->heads[h].kind);
+      if (h < 0 || t->heads[h].kind == ARC_AT2_WORD || t->heads[h].kind == ARC_AT2_WBIN) {
+        arc_seterr("tags.json: early.head_pool head %s is not an utterance or frame head of this model", nm);
+        return -1;
+      }
+      M(e->hp_p[h], d, t->d_enc, "head_pool.pr.%s.weight", nm);
+      F(e->hp_pb[h], d, "head_pool.pr.%s.bias", nm);
+      M(e->hp_o[h], t->heads[h].n, d, "head_pool.out.%s.weight", nm);
+      F(e->hp_ob[h], t->heads[h].n, "head_pool.out.%s.bias", nm);
+      const float* mx;
+      F(mx, e->n, "head_pool.mix.%s", nm);
+      double s = 0, m0 = mx[0];
+      for (int l = 1; l < e->n; ++l) m0 = mx[l] > m0 ? mx[l] : m0;
+      for (int l = 0; l < e->n; ++l) s += exp(mx[l] - m0);
+      for (int l = 0; l < e->n; ++l) e->hp_mix[(size_t)h * MAX_EARLY + l] = (float)(exp(mx[l] - m0) / s);
+      e->hp_frame[h] = (unsigned char)fr;
+    }
+    e->hp = 1;
+  }
+#undef F
+#undef M
+  return 0;
+}
+
+int arc_at2_tags_early(const arc_at2_tags* t, const int** layers) {
+  if (layers) *layers = t ? t->e.layer : NULL;
+  return t ? t->e.n : 0;
+}
 
 arc_at2_tags* arc_at2_tags_load(const char* dir) {
   char path[1200];
@@ -162,6 +292,7 @@ arc_at2_tags* arc_at2_tags_load(const char* dir) {
     if (!(t->hw[i] = arc_weights_mat(w, arc_namef("heads.%s.weight", H->name), H->n, D))) goto fail;
     if (!(t->hb[i] = arc_weights_f32(w, arc_namef("heads.%s.bias", H->name), H->n))) goto fail;
   }
+  if (load_early(t)) goto fail;
   return t;
 fail:
   arc_at2_tags_free(t);
@@ -223,6 +354,8 @@ void arc_at2_tags_free(arc_at2_tags* t) {
   arc_free(t->hb);
   arc_free(t->zbuf);
   arc_free(t->on);
+  arc_free(t->e.ev_o), arc_free(t->e.ev_ob), arc_free(t->e.hp_p), arc_free(t->e.hp_pb), arc_free(t->e.hp_o);
+  arc_free(t->e.hp_ob), arc_free(t->e.hp_mix), arc_free(t->e.hp_frame);
   arc_free(t->wc);
   arc_free(t->tr);
   arc_weights_close(t->w);
@@ -304,8 +437,96 @@ void arc_at2_tag_out_free(arc_at2_tag_out* o) {
   memset(o, 0, sizeof *o);
 }
 
+#define EB 256   /* frames per block of the early branches (bounded memory on long clips) */
+
+/* one early layer of frames [f, f + n), normalised, to y [n, d_enc] (row stride ldy) */
+static void early_norm(const arc_at2_tags* t, const float* E, int i, int f, int n, const float* g, const float* b, float* y, int ldy) {
+  int DE = t->d_enc, w = t->e.n * DE;
+  for (int r = 0; r < n; ++r) memcpy(y + (size_t)r * ldy, E + (size_t)(f + r) * w + (size_t)i * DE, sizeof(float) * (size_t)DE);
+  arc_layernorm(y, n, DE, ldy, g, b, t->eps);
+}
+
+/* adds the early-layer branches to the logits already in out (utterance heads: mean over the first T_valid frames) */
+static int early_add(const arc_at2_tags* t, arc_pool* pool, const float* E, int T, int T_valid, arc_at2_tag_out* out) {
+  const early_t* e = &t->e;
+  int DE = t->d_enc, w = e->n * DE, rc = -1, ev = 0, hp = 0;
+  for (int h = 0; h < t->nh; ++h) {
+    ev |= e->ev_o[h] && out->rows[h];
+    hp |= e->hp_o[h] && out->rows[h];
+  }
+  int d = e->ev_d, k = e->ev_k, q = e->hp_d;
+  float *x = arc_malloc(sizeof(float) * (size_t)EB * w), *mx = NULL, *v = NULL, *win = NULL, *y = NULL, *z = NULL, *sum = NULL;
+  if (!x) goto done;
+  if (ev) {
+    v = arc_calloc(sizeof(float) * (size_t)(EB + k - 1) * d);   /* k - 1 frames of history (zeros at the start), then the block */
+    win = arc_malloc(sizeof(float) * (size_t)EB * k * d);
+    y = arc_malloc(sizeof(float) * (size_t)EB * d);
+    if (!v || !win || !y) goto done;
+    float* cur = v + (size_t)(k - 1) * d;
+    for (int f = 0; f < T; f += EB) {
+      int n = T - f < EB ? T - f : EB;
+      for (int i = 0; i < e->n; ++i) early_norm(t, E, i, f, n, e->ev_nw[i], e->ev_nb[i], x + (size_t)i * DE, w);
+      arc_linear(pool, x, n, w, e->ev_in, e->ev_inb, cur, d, 0);
+      arc_gelu(cur, (size_t)n * d);
+      for (int r = 0; r < n; ++r) memcpy(win + (size_t)r * k * d, v + (size_t)r * d, sizeof(float) * (size_t)k * d);
+      arc_linear(pool, win, n, k * d, e->ev_c, e->ev_cb, y, d, 0);
+      arc_gelu(y, (size_t)n * d);
+      for (size_t i = 0; i < (size_t)n * d; ++i) y[i] += cur[i];
+      for (int h = 0; h < t->nh; ++h)
+        if (e->ev_o[h] && out->rows[h])
+          arc_linear(pool, y, n, d, e->ev_o[h], e->ev_ob[h], out->logits[h] + (size_t)f * t->heads[h].n, t->heads[h].n, 1);
+      memmove(v, v + (size_t)n * d, sizeof(float) * (size_t)(k - 1) * d);
+    }
+  }
+  if (hp) {
+    mx = arc_malloc(sizeof(float) * (size_t)EB * DE);
+    z = arc_malloc(sizeof(float) * (size_t)EB * q);
+    sum = arc_calloc(sizeof(float) * (size_t)(t->nh + 1) * q);
+    double* acc = arc_calloc(sizeof(double) * (size_t)(t->nh + 1) * q);
+    if (!mx || !z || !sum || !acc) {
+      arc_free(acc);
+      goto done;
+    }
+    for (int f = 0; f < T; f += EB) {
+      int n = T - f < EB ? T - f : EB, nv = T_valid - f < n ? T_valid - f : n;
+      for (int i = 0; i < e->n; ++i) early_norm(t, E, i, f, n, e->hp_nw[i], e->hp_nb[i], x + (size_t)i * EB * DE, DE);
+      for (int h = 0; h < t->nh; ++h) {
+        if (!e->hp_o[h] || !out->rows[h]) continue;
+        const float* a = e->hp_mix + (size_t)h * MAX_EARLY;
+        for (size_t c = 0; c < (size_t)n * DE; ++c) {
+          float s = a[0] * x[c];
+          for (int i = 1; i < e->n; ++i) s += a[i] * x[(size_t)i * EB * DE + c];
+          mx[c] = s;
+        }
+        arc_linear(pool, mx, n, DE, e->hp_p[h], e->hp_pb[h], z, q, 0);
+        arc_gelu(z, (size_t)n * q);
+        if (e->hp_frame[h])
+          arc_linear(pool, z, n, q, e->hp_o[h], e->hp_ob[h], out->logits[h] + (size_t)f * t->heads[h].n, t->heads[h].n, 1);
+        else
+          for (int r = 0; r < nv; ++r)
+            for (int c = 0; c < q; ++c) acc[(size_t)h * q + c] += z[(size_t)r * q + c];
+      }
+    }
+    for (int h = 0; h < t->nh; ++h) {
+      if (!e->hp_o[h] || !out->rows[h] || e->hp_frame[h]) continue;
+      for (int c = 0; c < q; ++c) sum[(size_t)h * q + c] = (float)(acc[(size_t)h * q + c] / (T_valid > 1 ? T_valid : 1));
+      arc_linear(pool, sum + (size_t)h * q, 1, q, e->hp_o[h], e->hp_ob[h], out->logits[h], t->heads[h].n, 1);
+    }
+    arc_free(acc);
+  }
+  rc = 0;
+done:
+  arc_free(x), arc_free(mx), arc_free(v), arc_free(win), arc_free(y), arc_free(z), arc_free(sum);
+  return rc;
+}
+
 int arc_at2_tags_run(arc_at2_tags* t, arc_pool* pool, const float* H, int T, int T_valid, const int* pieces,
                      const int* piece_word, int L, int keep_debug, arc_at2_tag_out* out) {
+  return arc_at2_tags_run_early(t, pool, H, NULL, T, T_valid, pieces, piece_word, L, keep_debug, out);
+}
+
+int arc_at2_tags_run_early(arc_at2_tags* t, arc_pool* pool, const float* H, const float* E, int T, int T_valid,
+                           const int* pieces, const int* piece_word, int L, int keep_debug, arc_at2_tag_out* out) {
   memset(out, 0, sizeof *out);
   int D = t->D;
   if (!H) T = 0;
@@ -416,6 +637,7 @@ int arc_at2_tags_run(arc_at2_tags* t, arc_pool* pool, const float* H, int T, int
     arc_linear(pool, src, rows, D, t->hw[h], t->hb[h], out->logits[h], hd->n, 0);
     out->rows[h] = rows;
   }
+  if (E && T && t->e.n && early_add(t, pool, E, T, T_valid, out)) goto done;
   rc = 0;
 done:
   arc_free(x);

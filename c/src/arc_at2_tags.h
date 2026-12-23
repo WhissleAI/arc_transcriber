@@ -66,6 +66,14 @@ typedef struct {
  * model's enc_len); pieces / piece_word from arc_at2_tags_pieces (L 0: audio only). 0 / -1. */
 int arc_at2_tags_run(arc_at2_tags* t, arc_pool* pool, const float* H, int T, int T_valid, const int* pieces,
                      const int* piece_word, int L, int keep_debug, arc_at2_tag_out* out);
+/* The same with the encoder's early layers E [T, n_early * d_enc] (arc_at2_hyp.E: the layers of arc_at2_tags_early side
+ * by side, frame for frame with H). A model with early-layer branches (1step Arc Full, tags.json "early") adds them to
+ * the logits of its sound-event heads (causal over frames) and of its emotion / style / speaker-change heads (mean over
+ * the valid frames / per frame). E NULL, or a model without branches: exactly arc_at2_tags_run. */
+int arc_at2_tags_run_early(arc_at2_tags* t, arc_pool* pool, const float* H, const float* E, int T, int T_valid,
+                           const int* pieces, const int* piece_word, int L, int keep_debug, arc_at2_tag_out* out);
+/* the early encoder layers (0-based) the branches read, in E's order; returns their count, 0 for a model without */
+int arc_at2_tags_early(const arc_at2_tags* t, const int** layers);
 void arc_at2_tag_out_free(arc_at2_tag_out* o);
 
 /* Post-hoc calibration (MODEL/calibration.json, written by the calibration fit on the dev split; see

@@ -13,7 +13,7 @@ The binding looks in this order:
 4. the checkout's `c/build/nft2/`, then `c/build/`
 5. `$ARC_HOME/lib`
 
-It refuses a library with another ABI, or one older than 1.6.0. `arc_at2.libarc_version()` and `arc_at2.backend()`
+It refuses a library with another ABI, or one older than 1.7.0 (a model may need a newer one: `min_libarc` in its `MANIFEST.json`, checked when it is opened). `arc_at2.libarc_version()` and `arc_at2.backend()`
 (`"onnxruntime 1.23.2"`, or `"none"` for text only) tell you which library was loaded, and `Model.info.library` gives
 its path.
 

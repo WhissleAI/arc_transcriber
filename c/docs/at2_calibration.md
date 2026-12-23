@@ -16,6 +16,9 @@ The policy addresses three symptoms seen in the live demo:
 The file sits in the model folder: the bundle root, or `tags/calibration.json`, or a blob named `calibration.json`.
 `arc_at2_open` / `arc_at2_create` load it, and every result then uses it:
 
+- **Frame heads** (`events`) can carry one cutoff per label: `"events": {"T": 1.0, "thresholds": [...]}`. An event is reported while its score is at
+  or above its cutoff, one-shot and in live tags; a cutoff above 1 (1.01) switches that label off by default. The scores stay in
+  `heads.events.p`, so an application can still apply its own cutoff.
 - **Temperature.** Each head has its own temperature for each path. The audio path is used when encoder frames are given; the text path is used for words alone. Probabilities are `softmax(logit / T)` or `sigmoid(logit / T)`. This covers `arc_head.p`, span and name `p`, and `arc_utt_word_tag_p`.
 - **Word tags.** A word gets class `c* = argmax_{c>=1} p_c` only if the calibrated `p_c* >= threshold` for that head.
 - **Binary heads** (`wbin`, `bin`, `mbin`, `soft_mb`): a label fires when `p >= threshold[c]`. A threshold above 1 means the label never fires.
@@ -100,6 +103,18 @@ This happens when the head has no dev labels on that path: `intent_lg`, `slurp`,
 
 For `tt_informal`, temperature alone cannot fix ECE. The head was trained class-balanced, so its base rate is off, and a temperature does not move a base rate.
 The text path and every head are in `calibration.json` (`dev` per head).
+
+### `fit --strict` (1step Arc Full, 2.1+)
+
+The dev labels for the newer heads are often few, or synthetic speech only, and a cutoff fitted on synthetic speech does not carry over to real speech. `--strict` therefore ships a cutoff only when it is supported, and otherwise keeps the raw rule (argmax / 0.5) instead of switching the head off:
+
+- at least `--min_pos` (30) positives, and as many on real speech (items carry `real`);
+- F1 up by `--min_gain` in two-fold cross-validation inside the fit data (items carry `fold`: whole recordings or sentences), no loss on real speech, precision 0.5 and recall 0.3 or better;
+- labels named in `--keep` (default: every scam label) always stay at 0.5;
+- word classes with fewer positives than `--min_pos` need p >= 0.5;
+- a temperature is kept only if it lowers the cross-validated NLL; `cls` / `soft` heads get no abstain cutoff.
+
+Fit on one half of dev and run `eval --no_abstain` on the other half.
 
 ## Test, evaluated once
 

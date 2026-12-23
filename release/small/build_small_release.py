@@ -7,7 +7,8 @@
         --hindi-vocab hindi_vocab.json [--val VAL_8000.json] [--moon-dtype f16|f32] [--no-hindi]
 
 Inputs
-  full  --ckpt: the trainer's last.pt / best checkpoint (asr = NeMo state dict under "nm.", tag, linker, head_dims, vocab,
+  full  --snap: the trainer's snapshot folder (snaps/s<STEP>/: asr.nemo, tag.pt, step.json), complete as it is; or
+        --ckpt: the trainer's last.pt / best checkpoint (asr = NeMo state dict under "nm.", tag, linker, head_dims, vocab,
         zstats), or --split DIR holding arc_full_tag.pt + arc_full_asr.nemo made where the checkpoint lives (split_ckpt.py).
         --base-nemo: any .nemo of the same architecture and transcript vocabulary (the 1step Arc Full export's
         arc_full_asr.nemo): its config and tokenizer are kept, every weight is replaced from the checkpoint (strict).
@@ -39,6 +40,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 TOOLS = os.path.join(REPO, "c", "tools")
 MIN_LIBARC = "1.7.0"
+MIN_LIBARC_EARLY = "1.8.0"   # a checkpoint with early-layer branches (ev_tap, head_pool)
+EARLY_KEYS = ("ev_tap", "ev_tap_cfg", "head_pool", "head_pool_cfg")
 
 NOTICE_FULL = """1step Arc Full ({tag})
 Copyright (c) 2026 Whissle Inc. Whissle's parts (the fine-tuned speech model weights, the tag layer, heads and names
@@ -115,10 +118,10 @@ def full_split(a, work):
     nm.load_state_dict(sd, strict=False)
     nemo = os.path.join(work, "arc_full_asr.nemo")
     nm.save_to(nemo)
-    tag = {k: ck[k] for k in ("tag", "tag_cfg", "head_dims", "vocab", "zstats", "linker", "linker_cfg", "step") if k in ck}
+    tag = {k: ck[k] for k in ("tag", "tag_cfg", "head_dims", "vocab", "zstats", "linker", "linker_cfg", "step") + EARLY_KEYS if k in ck}
     tp = os.path.join(work, "arc_full_tag.pt")
     torch.save(tag, tp)
-    extra = sorted(k for k in ck if k not in ("asr", "tag", "tag_cfg", "head_dims", "vocab", "zstats", "linker", "linker_cfg",
+    extra = sorted(k for k in ck if k not in ("asr", "tag", "tag_cfg", "head_dims", "vocab", "zstats", "linker", "linker_cfg", *EARLY_KEYS,
                                              "opt", "step", "cycle", "rng", "created"))
     return nemo, tp, int(ck.get("step") or 0), extra
 
@@ -217,10 +220,13 @@ def mini_hindi(a, out, step):
 
 
 def write_card(out, a, kind, step, val, quality):
+    if a.card:
+        shutil.copyfile(a.card, os.path.join(out, "MODEL_CARD.md"))
+        return
     name = "1step Arc Full" if kind == "full" else "1step Arc Mini"
     g = (val or {}).get("guard") or {}
     lines = [f"# {name} ({a.tag})", "",
-             f"Checkpoint step {step}. Runtime: libarc >= {MIN_LIBARC} (`arc_at2_open` / `arc_at2_transcribe` / "
+             f"Checkpoint step {step}. Runtime: libarc >= {a.min_libarc} (`arc_at2_open` / `arc_at2_transcribe` / "
              "`arc_at2_stream_*`, the same calls as 1step Arc Large).", ""]
     if g:
         lines += [f"Trainer dev check (VAL {val.get('step')}): mean WER {g.get('wer_mean')}.", ""]
@@ -229,6 +235,9 @@ def write_card(out, a, kind, step, val, quality):
         for h in sorted(quality):
             lines.append(f"| {h} | {quality[h]['metric']} | {quality[h]['value']} |")
         lines.append("")
+    if not a.calibration:
+        lines += ["The probabilities are not calibrated and the decision thresholds are a fixed 0.5: the values above rank or "
+                  "argmax raw scores and say nothing about how often a shown probability is right.", ""]
     lines += ["Dev numbers are from the trainer's own dev sets (not public benchmarks, not the frozen test split).",
               "English speech. Speech-stutter and far-field heads are research signals, not diagnoses or measurements.",
               "Licence: CC BY-NC 4.0 + Whissle terms (see NOTICE)."]
@@ -249,7 +258,7 @@ def finish(out, a, kind, step, src, quality, params):
             files.append(dict(path=r, bytes=os.path.getsize(p), sha256=s1))
     files.sort(key=lambda x: x["path"])
     name = "1step Arc Full" if kind == "full" else "1step Arc Mini"
-    man = dict(name=f"{name} ({a.tag}, step {step})", model_version=a.model_version, checkpoint=a.tag, min_libarc=MIN_LIBARC,
+    man = dict(name=f"{name} ({a.tag}, step {step})", model_version=a.model_version, checkpoint=a.tag, min_libarc=a.min_libarc,
                layout=("libarc arc_at2_open(dir): asr/ (ONNX Runtime, fp32), tags/ (libarc C, tag layer + names linker)"
                        if kind == "full" else
                        "libarc arc_at2_open(dir): asr/ (Moonshine transcript model, libarc C, no ONNX Runtime), tags/ (libarc C, "
@@ -268,6 +277,7 @@ def main():
     ap.add_argument("--tag", required=True, help="candidate name, e.g. v6b-8271")
     ap.add_argument("--out", required=True)
     ap.add_argument("--ckpt", default="", help="full: the training checkpoint")
+    ap.add_argument("--snap", default="", help="full: a trainer snapshot folder (asr.nemo, tag.pt, step.json), instead of --ckpt")
     ap.add_argument("--ckpt-origin", default="", help="where the checkpoint came from (host:path), for export_source.json")
     ap.add_argument("--base-nemo", default="", help="full: a .nemo of the same architecture / vocabulary")
     ap.add_argument("--att", nargs="+", default=["70,13", "70,6", "70,1"])
@@ -282,6 +292,7 @@ def main():
     ap.add_argument("--no-hindi", action="store_true")
     ap.add_argument("--ort-python", default="", help="a Python with onnxruntime >= 1.22 for the 8-bit Hindi graph")
     ap.add_argument("--val", default="", help="the trainer's VAL_<step>.json (head_quality.json, model card)")
+    ap.add_argument("--card", default="", help="a finished MODEL_CARD.md to ship instead of the generated table of dev metrics")
     ap.add_argument("--calibration", default="", help="calibration.json fitted for THIS checkpoint (tools/at2_calibrate.py)")
     ap.add_argument("--model-version", default="2.0.0",
                     help="the model's version in MANIFEST.json (1step Arc Full / Mini 2.x = the libarc arc_at2 generation, "
@@ -304,6 +315,7 @@ def main():
         open(sp, "w").write("".join(lines))
         print("RESTAMP_OK", out, a.model_version, a.tag)
         return
+    a.min_libarc = MIN_LIBARC
     out = os.path.abspath(a.out)
     if os.path.exists(out) and os.listdir(out):
         sys.exit(f"{out} exists and is not empty")
@@ -315,24 +327,34 @@ def main():
     py = sys.executable
     t0 = time.time()
     if a.backbone == "full":
-        if a.split:
+        if a.snap:
+            nemo, tp = os.path.join(a.snap, "asr.nemo"), os.path.join(a.snap, "tag.pt")
+            step, extra, ck_sha = int(json.load(open(os.path.join(a.snap, "step.json")))["step"]), [], None
+        elif a.split:
             nemo, tp = os.path.join(a.split, "arc_full_asr.nemo"), os.path.join(a.split, "arc_full_tag.pt")
             exp = json.load(open(os.path.join(a.split, "export.json")))
             step, extra, ck_sha = int(exp["step"]), exp.get("not_exported", []), exp.get("ckpt_sha256")
         else:
-            assert a.ckpt and a.base_nemo, "--ckpt and --base-nemo (or --split) are needed"
+            assert a.ckpt and a.base_nemo, "--snap, --split, or --ckpt and --base-nemo are needed"
             nemo, tp, step, extra = full_split(a, work)
             ck_sha = sha256(a.ckpt)
+        import torch
+        tk = torch.load(tp, map_location="cpu", weights_only=False, mmap=True)
+        assert int(tk.get("step") or 0) == step, (tk.get("step"), step)
+        early = sorted({q for k in ("ev_tap_cfg", "head_pool_cfg") for q in (tk.get(k) or {}).get("taps", [])})
+        del tk
+        if early:
+            a.min_libarc = MIN_LIBARC_EARLY
         run([py, os.path.join(TOOLS, "export_at2_asr.py"), "--nemo", nemo, "--out", os.path.join(out, "asr"),
-             "--att", *a.att, "--default_att", a.default_att, "--work", os.path.join(work, "onnx")])
+             *(["--early", *map(str, early)] if early else []), "--att", *a.att, "--default_att", a.default_att, "--work", os.path.join(work, "onnx")])
         run([py, os.path.join(TOOLS, "export_at2_tags.py"), "--tag", tp, "--asr", nemo, "--out", os.path.join(out, "tags"),
              "--bag-f16", "--drop-vertical",
              "--asr-desc", f"1step Arc Full {a.tag}: cache-aware streaming FastConformer (115M), fine-tuned"])
         notice = NOTICE_FULL.format(tag=a.tag)
-        src = dict(backbone="full", tag=a.tag, step=step, ckpt=a.ckpt_origin or a.ckpt, ckpt_sha256=ck_sha,
-                   base_nemo_sha256=sha256(a.base_nemo) if a.base_nemo else None, asr_nemo_sha256=sha256(nemo),
+        src = dict(backbone="full", tag=a.tag, step=step, ckpt=a.ckpt_origin or a.ckpt or a.snap, ckpt_sha256=ck_sha,
+                   early_layers=early, base_nemo_sha256=sha256(a.base_nemo) if a.base_nemo else None, asr_nemo_sha256=sha256(nemo),
                    tag_pt_sha256=sha256(tp), not_exported=dict(checkpoint_parts=extra, heads=["ent_x", "ent_n"]),
-                   tools=dict(asr="c/tools/export_at2_asr.py --att " + " ".join(a.att),
+                   tools=dict(asr="c/tools/export_at2_asr.py " + (f"--early {' '.join(map(str, early))} " if early else "") + "--att " + " ".join(a.att),
                               tags="c/tools/export_at2_tags.py --bag-f16 --drop-vertical"))
         params = None
     else:
@@ -369,7 +391,10 @@ def main():
                               hindi="release/small/build_small_release.py mini_hindi (8-bit step graph)"))
         params = dict(moonshine=n_moon, asr_parts=exp.get("asr_parts"), tag=exp.get("params_exact", {}).get("tag"))
     if quality:
-        json.dump(dict(step=(val or {}).get("step"), wer_mean=((val or {}).get("guard") or {}).get("wer_mean"), heads=quality),
+        json.dump(dict(step=(val or {}).get("step"), wer_mean=((val or {}).get("guard") or {}).get("wer_mean"),
+                       calibrated=bool(a.calibration), note="trainer dev metrics of the raw scores (rank / argmax); "
+                       + ("calibration.json holds the calibrated thresholds" if a.calibration else
+                          "no head is calibrated: probabilities are raw and thresholds are a fixed 0.5"), heads=quality),
                   open(os.path.join(out, "tags", "head_quality.json"), "w"), indent=1)
     if a.calibration:
         shutil.copy(a.calibration, os.path.join(out, "calibration.json"))

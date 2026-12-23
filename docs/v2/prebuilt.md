@@ -5,7 +5,7 @@
 published: you attach the files to a GitHub release yourself.
 
 ```
-arc-transcriber-v2-1.6.0-macos-arm64/
+arc-transcriber-v2-1.8.0-macos-arm64/
   bin/arc-at2, bin/arc-at2-stream, bin/arc-serve     find lib/ relative to themselves (rpath @executable_path/../lib, $ORIGIN/../lib)
   lib/libarc.a, lib/libarc.dylib (.so)               the C API; libarc.dylib finds ONNX Runtime beside it
   lib/libonnxruntime.*                               ONNX Runtime (official build, MIT)
@@ -58,8 +58,8 @@ this change.
 ## Publish (by hand)
 
 ```bash
-gh release create v2-libarc-1.6.0 --draft --title "Arc Transcriber v2, libarc 1.6.0" \
-    dist/arc-transcriber-v2-1.6.0-macos-arm64.tar.gz dist/arc-transcriber-v2-1.6.0-macos-arm64.tar.gz.sha256
+gh release create v2-libarc-1.8.0 --draft --title "Arc Transcriber v2, libarc 1.8.0" \
+    dist/arc-transcriber-v2-1.8.0-macos-arm64.tar.gz dist/arc-transcriber-v2-1.8.0-macos-arm64.tar.gz.sha256
 ```
 
 Add the Linux tarball from a Linux run to the same draft, check the notes, then publish.

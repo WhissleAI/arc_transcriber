@@ -29,6 +29,7 @@ struct arc_at2_asr {
   float window[NFFT];       /* the 400-sample window centred in 512 */
   float* fb;                /* [n_mels, 257] */
   arc_fft* fft;
+  int early[ARC_NFT2_MAX_EARLY];   /* the layers behind d.early (0-based) */
   char** piece;             /* [vocab] UTF-8 */
   int n_piece;
 };
@@ -117,6 +118,24 @@ arc_at2_asr* arc_at2_asr_create(const char* dir, const char* lookahead, int thre
   d->pre = (int)num(lk, "pre_encode_cache_size", 9);
   snprintf(d->graph, sizeof d->graph, "%s", arc_json_str(arc_json_get(lk, "graph"), ""));
   snprintf(d->first_graph, sizeof d->first_graph, "%s", arc_json_str(arc_json_get(lk, "first_chunk_graph"), ""));
+  const arc_json* ej = arc_json_get(oc, "early_layers");
+  if (ej) {
+    const arc_json *lj = arc_json_get(ej, "layers"), *oj = arc_json_get(ej, "outputs");
+    int n = 0;
+    while (arc_json_at(lj, n)) n++;
+    int ok = n >= 1 && n <= ARC_NFT2_MAX_EARLY && !arc_json_at(oj, n);
+    for (int i = 0; ok && i < n; ++i) {
+      const char* nm = arc_json_str(arc_json_at(oj, i), "");
+      a->early[i] = (int)arc_json_num(arc_json_at(lj, i), -1);
+      ok = nm[0] && strlen(nm) < sizeof d->early[i] && a->early[i] >= 0 && a->early[i] < d->n_layers;
+      if (ok) snprintf(d->early[i], sizeof d->early[i], "%s", nm);
+    }
+    if (!ok) {
+      arc_seterr("%s: early_layers needs 1 to %d layers, each with its graph output name", path, ARC_NFT2_MAX_EARLY);
+      goto fail;
+    }
+    d->n_early = n;
+  }
   int bad = num(oc, "n_fft", NFFT) != NFFT || num(oc, "hop_length", HOP) != HOP || num(oc, "win_length", WIN) != WIN ||
             strcmp(arc_json_str(arc_json_get(oc, "normalize"), "NA"), "NA") || d->blank != d->vocab ||
             num(oc, "mag_power", 2.0) != 2.0 || d->first <= 0 || d->chunk <= 0 || !d->graph[0] || !d->first_graph[0];
@@ -144,6 +163,10 @@ fail:
   return NULL;
 }
 
+int arc_at2_asr_early(const arc_at2_asr* a, const int** layers) {
+  if (layers) *layers = a->early;
+  return a->d.n_early;
+}
 int arc_at2_asr_vocab(const arc_at2_asr* a) { return a->n_piece; }
 const char* arc_at2_asr_piece(const arc_at2_asr* a, int id) { return id >= 0 && id < a->n_piece ? a->piece[id] : ""; }
 void arc_at2_asr_geometry(const arc_at2_asr* a, int* first, int* shift, int* pre, int* d_model, int* n_mels) {
@@ -350,11 +373,15 @@ arc_at2_hyp* arc_at2_asr_run(arc_at2_asr* a, const float* pcm, size_t n) {
   /* encoder frames out: at most one per 8 mel frames per chunk, plus slack */
   int cap = F / 4 + 64;
   h->H = arc_malloc(sizeof(float) * (size_t)cap * D);
+  int DE = d->n_early * D;   /* the early layers' row width, 0: none */
+  h->n_early = d->n_early;
+  if (DE) h->E = arc_malloc(sizeof(float) * (size_t)cap * DE);
   int big = d->pre + (d->first > d->chunk ? d->first : d->chunk);
   float* xb = arc_malloc(sizeof(float) * (size_t)big * nm);
   float* ob = arc_malloc(sizeof(float) * (size_t)(big / 2 + 8) * D);
+  float* eb = DE ? arc_malloc(sizeof(float) * (size_t)(big / 2 + 8) * DE) : NULL;
   arc_nft2_cache* c = arc_nft2_be_cache_new(a->be);
-  int rc = !h->H || !xb || !ob || !c ? -1 : 0, T = 0;
+  int rc = !h->H || !xb || !ob || !c || (DE && (!h->E || !eb)) ? -1 : 0, T = 0;
   for (int idx = 0; !rc && idx < F;) {
     int first = idx == 0;
     int size = first ? d->first : d->chunk;
@@ -368,7 +395,7 @@ arc_at2_hyp* arc_at2_asr_run(arc_at2_asr* a, const float* pcm, size_t n) {
     memcpy(xb + (size_t)pre_n * nm, M + (size_t)idx * nm, sizeof(float) * (size_t)nn * nm);
     xn = pre_n + nn;
     int k = 0;
-    if (arc_nft2_be_chunk(a->be, c, first, xb, xn, ob, NULL, big / 2 + 8, &k)) {
+    if (arc_nft2_be_chunk(a->be, c, first, xb, xn, ob, eb, big / 2 + 8, &k)) {
       rc = -1;
       break;
     }
@@ -382,8 +409,19 @@ arc_at2_hyp* arc_at2_asr_run(arc_at2_asr* a, const float* pcm, size_t n) {
       memcpy(nh, h->H, sizeof(float) * (size_t)T * D);
       arc_free(h->H);
       h->H = nh;
+      if (DE) {
+        float* ne = arc_malloc(sizeof(float) * (size_t)cap * DE);
+        if (!ne) {
+          rc = -1;
+          break;
+        }
+        memcpy(ne, h->E, sizeof(float) * (size_t)T * DE);
+        arc_free(h->E);
+        h->E = ne;
+      }
     }
     memcpy(h->H + (size_t)T * D, ob, sizeof(float) * (size_t)k * D);
+    if (DE) memcpy(h->E + (size_t)T * DE, eb, sizeof(float) * (size_t)k * DE);
     T += k;
     h->n_chunks++;
     idx += size;
@@ -391,6 +429,7 @@ arc_at2_hyp* arc_at2_asr_run(arc_at2_asr* a, const float* pcm, size_t n) {
   arc_nft2_be_cache_free(c);
   arc_free(xb);
   arc_free(ob);
+  arc_free(eb);
   h->T = T;
   if (rc || greedy(a, h->H, T, h) || words(a, h)) goto fail;
   return h;
@@ -402,6 +441,7 @@ fail:
 void arc_at2_hyp_free(arc_at2_hyp* h) {
   if (!h) return;
   arc_free(h->H);
+  arc_free(h->E);
   arc_free(h->mel);
   arc_free(h->ids);
   arc_free(h->frames);
@@ -430,12 +470,14 @@ struct arc_at2_asr_stream {
   /* encoder frames, absolute [H_base, T) */
   float* H;
   int H_cap, H_base, T;
+  float* E;         /* the early layers' rows of the same frames (models with early_layers), else NULL */
+  int E_cap;
   /* greedy RNNT state and tokens, absolute [tok_base, n_tok) */
   float *hc, *g, *Fe, *row;
   int Fe_cap;
   int *ids, *frames;
   int tok_cap, tok_base, n_tok;
-  float *xb, *ob;
+  float *xb, *ob, *eb;
   int big;
 };
 
@@ -451,7 +493,8 @@ arc_at2_asr_stream* arc_at2_asr_stream_open(arc_at2_asr* a) {
   s->hc = arc_calloc(sizeof(float) * (size_t)2 * d->pred_layers * d->pred_hidden);
   s->g = arc_malloc(sizeof(float) * (size_t)d->joint_hidden);
   s->row = arc_malloc(sizeof(float) * (size_t)(d->vocab + 1));
-  if (!s->c || !s->xb || !s->ob || !s->hc || !s->g || !s->row || arc_nft2_be_pred(a->be, d->blank, s->hc, s->g)) {
+  if (d->n_early) s->eb = arc_malloc(sizeof(float) * (size_t)(s->big / 2 + 8) * d->n_early * d->d_model);
+  if (!s->c || !s->xb || !s->ob || (d->n_early && !s->eb) || !s->hc || !s->g || !s->row || arc_nft2_be_pred(a->be, d->blank, s->hc, s->g)) {
     arc_at2_asr_stream_close(s);
     return NULL;
   }
@@ -462,7 +505,7 @@ void arc_at2_asr_stream_close(arc_at2_asr_stream* s) {
   if (!s) return;
   arc_nft2_be_cache_free(s->c);
   arc_free(s->xp), arc_free(s->M), arc_free(s->H), arc_free(s->hc), arc_free(s->g), arc_free(s->Fe), arc_free(s->row);
-  arc_free(s->ids), arc_free(s->frames), arc_free(s->xb), arc_free(s->ob);
+  arc_free(s->ids), arc_free(s->frames), arc_free(s->xb), arc_free(s->ob), arc_free(s->E), arc_free(s->eb);
   arc_free(s);
 }
 
@@ -548,11 +591,18 @@ static int run_chunks(arc_at2_asr_stream* s) {
     memcpy(s->xb + (size_t)(pre_n - have) * nm, s->M + (size_t)(s->idx - have - s->M_base) * nm, sizeof(float) * (size_t)have * nm);
     memcpy(s->xb + (size_t)pre_n * nm, s->M + (size_t)(s->idx - s->M_base) * nm, sizeof(float) * (size_t)nn * nm);
     int k = 0;
-    if (arc_nft2_be_chunk(a->be, s->c, first, s->xb, pre_n + nn, s->ob, NULL, s->big / 2 + 8, &k)) return -1;
+    if (arc_nft2_be_chunk(a->be, s->c, first, s->xb, pre_n + nn, s->ob, s->eb, s->big / 2 + 8, &k)) return -1;
     int cap = s->H_cap;
     if (grow((void**)&s->H, &cap, (s->T + k - s->H_base) * D, sizeof(float))) return -1;
     s->H_cap = cap;
     memcpy(s->H + (size_t)(s->T - s->H_base) * D, s->ob, sizeof(float) * (size_t)k * D);
+    if (s->eb) {
+      int DE = d->n_early * D;
+      cap = s->E_cap;
+      if (grow((void**)&s->E, &cap, (s->T + k - s->H_base) * DE, sizeof(float))) return -1;
+      s->E_cap = cap;
+      memcpy(s->E + (size_t)(s->T - s->H_base) * DE, s->eb, sizeof(float) * (size_t)k * DE);
+    }
     int t0 = s->T;
     s->T += k;
     s->started = 1;
@@ -634,6 +684,9 @@ int arc_at2_asr_stream_frames(const arc_at2_asr_stream* s) { return s->T; }
 const float* arc_at2_asr_stream_H(const arc_at2_asr_stream* s, int t) {
   return t >= s->H_base && t < s->T ? s->H + (size_t)(t - s->H_base) * s->a->d.d_model : NULL;
 }
+const float* arc_at2_asr_stream_E(const arc_at2_asr_stream* s, int t) {
+  return s->E && t >= s->H_base && t < s->T ? s->E + (size_t)(t - s->H_base) * s->a->d.n_early * s->a->d.d_model : NULL;
+}
 int arc_at2_asr_stream_tokens(const arc_at2_asr_stream* s) { return s->n_tok; }
 int arc_at2_asr_stream_token(const arc_at2_asr_stream* s, int i, int* frame) {
   if (i < s->tok_base || i >= s->n_tok) return -1;
@@ -647,6 +700,10 @@ void arc_at2_asr_stream_trim(arc_at2_asr_stream* s, int frame, int token) {
   if (frame > s->T) frame = s->T;
   if (frame > s->H_base) {
     memmove(s->H, s->H + (size_t)(frame - s->H_base) * D, sizeof(float) * (size_t)(s->T - frame) * D);
+    if (s->E) {
+      size_t DE = (size_t)s->a->d.n_early * D;
+      memmove(s->E, s->E + (size_t)(frame - s->H_base) * DE, sizeof(float) * (size_t)(s->T - frame) * DE);
+    }
     s->H_base = frame;
   }
   if (token > s->n_tok) token = s->n_tok;

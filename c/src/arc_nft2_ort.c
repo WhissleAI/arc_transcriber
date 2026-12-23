@@ -352,6 +352,29 @@ static OrtSession* plain_session(const char* dir, const char* file) {
   return s;
 }
 
+/* every early layer the config promises is an output of the graph */
+static int check_early(OrtSession* s, const arc_nft2_dims* d, const char* graph) {
+  if (d->n_early <= 0) return 0;
+  OrtAllocator* al = NULL;
+  size_t n = 0;
+  if (ok(g_ort->GetAllocatorWithDefaultOptions(&al), "allocator") || ok(g_ort->SessionGetOutputCount(s, &n), "outputs")) return -1;
+  for (int e = 0; e < d->n_early; ++e) {
+    int found = 0;
+    for (size_t i = 0; i < n && !found; ++i) {
+      char* nm = NULL;
+      if (ok(g_ort->SessionGetOutputName(s, i, al, &nm), "outputs")) return -1;
+      found = !strcmp(nm, d->early[e]);
+      OrtStatus* st = g_ort->AllocatorFree(al, nm);
+      if (st) g_ort->ReleaseStatus(st);
+    }
+    if (!found) {
+      arc_seterr("asr/%s has no output \"%s\" (config.json early_layers): re-export the speech model", graph, d->early[e]);
+      return -1;
+    }
+  }
+  return 0;
+}
+
 arc_nft2_be* arc_nft2_be_open(const char* dir, const arc_nft2_dims* dims, int tap, int threads) {
   pthread_mutex_lock(&g_env_mu);
   if (!g_ort) g_ort = OrtGetApiBase()->GetApi(ORT_API_VERSION);
@@ -404,6 +427,7 @@ arc_nft2_be* arc_nft2_be_open(const char* dir, const arc_nft2_dims* dims, int ta
   if (dims->first > 0 &&
       !(b->enc0 = encoder_session(b, dir, dims->first_graph[0] ? dims->first_graph : "encoder_first.onnx", threads)))
     goto fail;
+  if (check_early(b->enc, dims, dims->graph) || (b->enc0 && check_early(b->enc0, dims, dims->first_graph))) goto fail;
   if (!(b->dec = plain_session(dir, "decoder.onnx")) || !(b->jenc = plain_session(dir, "joint_enc.onnx")) ||
       !(b->jnet = plain_session(dir, "joint_net.onnx")))
     goto fail;
@@ -499,10 +523,11 @@ int arc_nft2_be_chunk(arc_nft2_be* b, arc_nft2_cache* c, int first, const float*
                      tensor(b, c->tm, sizeof(float) * (size_t)L * D * d->conv_cache, sh_tm, 4, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT),
                      tensor(b, &c->len, sizeof c->len, sh_l, 1, ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64)};
   const char* in_names[5] = {"audio_signal", "length", "cache_last_channel", "cache_last_time", "cache_last_channel_len"};
-  const char* out_names[6] = {"outputs", "encoded_lengths", "cache_last_channel_next", "cache_last_time_next",
-                              "cache_last_channel_next_len", b->tap_name};
-  OrtValue* o[6] = {0};
-  int no = b->tap ? 6 : 5;
+  const char* out_names[5 + ARC_NFT2_MAX_EARLY] = {"outputs", "encoded_lengths", "cache_last_channel_next",
+                                                   "cache_last_time_next", "cache_last_channel_next_len", b->tap_name};
+  OrtValue* o[5 + ARC_NFT2_MAX_EARLY] = {0};
+  int ne = b->tap ? 0 : d->n_early, no = b->tap ? 6 : 5 + (tap ? ne : 0);
+  for (int i = 0; i < ne; ++i) out_names[5 + i] = d->early[i];
   for (int i = 0; i < 5; ++i)
     if (!in[i]) goto done;
   if (ok(g_ort->Run(s, NULL, in_names, (const OrtValue* const*)in, 5, out_names, (size_t)no, o), "encoder")) goto done;
@@ -529,6 +554,17 @@ int arc_nft2_be_chunk(arc_nft2_be* b, arc_nft2_cache* c, int first, const float*
       memcpy(tap, Ht, sizeof(float) * (size_t)kt * D);
       for (int t = kt; t < kk; ++t) memcpy(tap + (size_t)t * D, Ht + (size_t)(kt - 1) * D, sizeof(float) * D);
     }
+    for (int e = 0; tap && e < ne; ++e) {   /* [1, T, D] -> column block e of tap; frame t is `outputs` frame t */
+      int64_t td[4];
+      const float* He = fdata(o[5 + e]);
+      if (!He || dims_of(o[5 + e], td, 4) != 3) goto done;
+      if (td[2] != D || td[1] < kk) {
+        arc_seterr("nft2 onnx: early layer output %s has %d frames of width %d, the encoder %d of %d", d->early[e],
+                   (int)td[1], (int)td[2], kk, D);
+        goto done;
+      }
+      for (int t = 0; t < kk; ++t) memcpy(tap + ((size_t)t * ne + e) * D, He + (size_t)t * D, sizeof(float) * D);
+    }
     int64_t cd[4];
     if (dims_of(o[2], cd, 4) != 4 || cd[1] != L || cd[2] != d->cache_ch || cd[3] != D) {
       arc_seterr("nft2 onnx: unexpected cache shape");
@@ -547,7 +583,7 @@ int arc_nft2_be_chunk(arc_nft2_be* b, arc_nft2_cache* c, int first, const float*
 done:
   for (int i = 0; i < 5; ++i)
     if (in[i]) g_ort->ReleaseValue(in[i]);
-  for (int i = 0; i < 6; ++i)
+  for (int i = 0; i < 5 + ARC_NFT2_MAX_EARLY; ++i)
     if (o[i]) g_ort->ReleaseValue(o[i]);
   arc_free(xt);
   return rc;

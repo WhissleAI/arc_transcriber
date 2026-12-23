@@ -13,9 +13,9 @@ container only if your deployment wants one.
 
   ```dockerfile
   FROM debian:bookworm-slim
-  ADD arc-transcriber-v2-1.6.0-linux-x86_64.tar.gz /opt/
+  ADD arc-transcriber-v2-1.8.0-linux-x86_64.tar.gz /opt/
   EXPOSE 8080
-  ENTRYPOINT ["/opt/arc-transcriber-v2-1.6.0-linux-x86_64/bin/arc-serve", "--host", "0.0.0.0", "--port", "8080", "--model", "/model"]
+  ENTRYPOINT ["/opt/arc-transcriber-v2-1.8.0-linux-x86_64/bin/arc-serve", "--host", "0.0.0.0", "--port", "8080", "--model", "/model"]
   ```
 
   ```bash

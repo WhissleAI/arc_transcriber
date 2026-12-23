@@ -24,7 +24,7 @@ or `HF_TOKEN`); `scripts/fetch_model.sh NAME` downloads and checks one into `~/.
 | registry name | model | folder on Hugging Face | size | ASR runs on | extras |
 |---|---|---|---|---|---|
 | `at2-large` | 1step Arc Large (v2.1, int8) | `large/` | 1.6 GB | ONNX Runtime | names linker, Hindi line, calibrated scores |
-| `at2-full` | 1step Arc Full | `full/` | 0.67 GB | ONNX Runtime | names linker |
+| `at2-full` | 1step Arc Full | `full/` | 0.67 GB | ONNX Runtime | names linker; calibrated scores from model version 2.1.0 (needs libarc 1.8.0) |
 | `at2-mini` | 1step Arc Mini | `mini/` | 0.73 GB (0.18 GB without `hindi/`) | libarc's own C (no ONNX Runtime) | Hindi line (ONNX Runtime) |
 
 1step Arc Mini's `asr/` is a Moonshine transcript model (`asr/config.json` format `arc-at2-asr-moonshine`): a libarc

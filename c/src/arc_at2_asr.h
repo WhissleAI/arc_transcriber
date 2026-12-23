@@ -19,6 +19,8 @@ typedef struct {
   int T, d_model;    /* encoder frames (80 ms each) and their width */
   float* H;          /* [T, d_model], time-major: the streamed final encoder output (the tag layer's enc); T includes
                         the frames of the tail padding (config tail_pad_s) */
+  int n_early;       /* early encoder layers kept (arc_at2_asr_early), 0 for models without them */
+  float* E;          /* [T, n_early * d_model]: those layers' outputs, frame for frame with H; NULL when n_early is 0 */
   int T_audio;       /* the frames covering the clip: the full-sequence encoder length; H[:T_audio] is the tag input */
   float duration;    /* seconds of input audio (word times are clamped to it) */
   int n_mel, n_mels;
@@ -51,6 +53,10 @@ const char* arc_at2_asr_piece(const arc_at2_asr* a, int id);
 /* chunk geometry of the opened lookahead (mel frames) */
 void arc_at2_asr_geometry(const arc_at2_asr* a, int* first, int* shift, int* pre, int* d_model, int* n_mels);
 
+/* the early encoder layers (0-based layer numbers) the model folder exports next to the last one (config.json
+ * "early_layers"); returns their count, 0 for none */
+int arc_at2_asr_early(const arc_at2_asr* a, const int** layers);
+
 /* Live streaming over one continuous audio stream (no per-utterance reset): audio in any chunk size, the log-mel front
  * end computed incrementally (a frame once its 512-sample window is in), full encoder chunks run as soon as their mel
  * frames are in, greedy RNNT over each chunk's new frames. arc_at2_asr_stream_finish appends tail_pad_s of silence and
@@ -65,6 +71,8 @@ int arc_at2_asr_stream_finish(arc_at2_asr_stream* s);                           
 /* encoder frames so far (absolute count) and H row of absolute frame t (t >= the trim point), NULL if trimmed */
 int arc_at2_asr_stream_frames(const arc_at2_asr_stream* s);
 const float* arc_at2_asr_stream_H(const arc_at2_asr_stream* s, int t);
+/* the early layers' row [n_early * d_model] of frame t; NULL if trimmed or the model has none. Rows are contiguous in t */
+const float* arc_at2_asr_stream_E(const arc_at2_asr_stream* s, int t);
 /* tokens so far (absolute count); token i's id and encoder frame (i >= the trim point) */
 int arc_at2_asr_stream_tokens(const arc_at2_asr_stream* s);
 int arc_at2_asr_stream_token(const arc_at2_asr_stream* s, int i, int* frame);

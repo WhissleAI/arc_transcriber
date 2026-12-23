@@ -8,6 +8,9 @@ Reads only the checkpoint's state dicts and metadata (torch.load); no model code
                          size, labels, regression z-stats), linker dims, decision thresholds, list kinds
     tags.safetensors     TagLayer weights, float32, the checkpoint's names ("word.enc.layers.0.self_attn.in_proj_weight");
                          with --int8 the linear weights as int8 + a float16 scale per row (libarc's packed layout)
+                         A checkpoint with early-layer branches (1step Arc Full: ev_tap, head_pool) adds their weights
+                         ("ev_tap.*", "head_pool.*"; the causal conv as [d, k*d], oldest frame first) and tags.json
+                         "early" (needs libarc >= 1.8.0 and an asr/ exported with --early)
     linker.safetensors   NameLinker weights, float32 (names.bag.weight [262144, 192] float16 with --bag-f16: half the
                          size, link decisions checked identical on the reference set)
     tokenizer.model      the ASR SentencePiece model (words are re-tokenised one at a time for the word channel)
@@ -79,6 +82,36 @@ def write_safetensors(path, tensors, meta=None):
             f.write(b)
 
 
+def early_part(ck, heads, d_enc):
+    """the checkpoint's early-layer branches -> (tags.json "early" or None, {tensor name: float32 array})"""
+    cfgs = {k: ck[k + "_cfg"] for k in ("ev_tap", "head_pool") if ck.get(k)}
+    if not cfgs:
+        return None, {}
+    taps = [list(c["taps"]) for c in cfgs.values()]
+    assert all(t == taps[0] for t in taps), f"branches read different layers: {taps}"
+    kinds, sizes = {h["name"]: h["kind"] for h in heads}, {h["name"]: h["n"] for h in heads}
+    out, sd = dict(version=1, layers=taps[0]), {}
+    for k, c in cfgs.items():
+        assert c["version"] == 1 and c["d_enc"] == d_enc, (k, c)
+        for h, n in c["heads"].items():
+            assert sizes.get(h) == n, f"{k}: head {h} has {n} outputs, the exported head {sizes.get(h)}"
+        for n, v in ck[k].items():
+            v = v.float().numpy()
+            if k == "ev_tap" and n == "conv.weight":      # [d, d, kernel] -> [d, kernel * d], the oldest frame's columns first
+                assert v.shape == (c["d"], c["d"], c["k"]), v.shape
+                v = v.transpose(0, 2, 1).reshape(c["d"], -1)
+            sd[f"{k}.{n}"] = v
+    if "ev_tap" in cfgs:
+        c = cfgs["ev_tap"]
+        assert all(kinds[h] in ("frame", "sec", "fbin") for h in c["heads"]), c["heads"]
+        out["ev_tap"] = dict(d=c["d"], k=c["k"], heads=list(c["heads"]))
+    if "head_pool" in cfgs:
+        c = cfgs["head_pool"]
+        assert c["pool"] == "mean" and all((kinds[h] in ("frame", "sec", "fbin")) == (h in c["frame"]) for h in c["heads"]), c
+        out["head_pool"] = dict(d=c["d"], heads=list(c["heads"]), frame=list(c["frame"]), pool="mean")
+    return out, sd
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--tag", required=True, help="final_tag.pt (tag layer + linker state dicts)")
@@ -144,6 +177,8 @@ def main():
         heads.append(h)
     cfg = ck["tag_cfg"]
     sd["cls"] = sd["cls"].reshape(-1)
+    early, esd = early_part(ck, heads, cfg["d_enc"])
+    sd.update(esd)
     meta = {"format": "arc-at2-tags"}
     if a.int8:   # every linear weight of the trunk, word channel, audio projection and heads: q int8 [O, K], s float16 [O]
         lay = {}
@@ -177,6 +212,8 @@ def main():
                                          bag_dtype="F16" if a.bag_f16 else "F32", shipped=ship_linker),
                 sources=dict(asr=a.asr_desc or "nemotron-speech-streaming-en-0.6b fine-tuned (Arc Transcriber v2 release checkpoint)",
                              tokenizer="the Arc Transcriber v2 SentencePiece BPE, 1024 pieces"))
+    if early:
+        meta["early"] = early
     if a.drop_vertical:
         meta["vertical"] = dict(dropped=[h for h in VERTICAL], folded=folded)
     json.dump(meta, open(f"{a.out}/tags.json", "w"), indent=1)
