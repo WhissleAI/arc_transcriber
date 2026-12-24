@@ -3,7 +3,7 @@
 Library versions of the C runtime in `c/` (`ARC_VERSION`). The ABI has been 2 throughout. Model versions are listed on the
 [model page](https://huggingface.co/WhissleAI/arc-transcriber).
 
-## Unreleased
+## 1.8.1 (2026-12-23)
 
 - Python binding: live tags in a stream no longer vary between identical runs. The binding's copy of `arc_at2_stream_config` lacked
   the header's last seven fields (the live display settings), so libarc took them from unrelated memory. Affected: `Model.stream()`

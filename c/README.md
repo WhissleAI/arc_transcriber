@@ -12,7 +12,7 @@ A dependency-free C11 library (libc, libm, threads) that runs **Arc Mini** from 
 - Not supported: the Arc v1 Arc Transcriber (full, Parakeet backbone). See [docs/LIBARC.md](../docs/LIBARC.md#not-ported-yet).
 - Checked against `arc_audio`: identical transcripts, tags, names and numbers on the golden clip and 609 clip runs.
 
-Library version 1.8.0, ABI 2 (`ARC_VERSION`, `ARC_ABI_VERSION`; compare with `arc_version()` / `arc_abi_version()`).
+Library version 1.8.1, ABI 2 (`ARC_VERSION`, `ARC_ABI_VERSION`; compare with `arc_version()` / `arc_abi_version()`).
 
 ## Build
 
