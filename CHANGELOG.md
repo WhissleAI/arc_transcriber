@@ -3,6 +3,15 @@
 Library versions of the C runtime in `c/` (`ARC_VERSION`). The ABI has been 2 throughout. Model versions are listed on the
 [model page](https://huggingface.co/WhissleAI/arc-transcriber).
 
+## Unreleased
+
+- Python binding: live tags in a stream no longer vary between identical runs. The binding's copy of `arc_at2_stream_config` lacked
+  the header's last seven fields (the live display settings), so libarc took them from unrelated memory. Affected: `Model.stream()`
+  `tags` and `live` records in the Python binding of 1.6.0 to 1.8.0 (tags shown, `stable`, and the intent, act, emotion and
+  subject labels). Not affected: words, times, `final` records, the per-head probabilities, one-shot calls, `arc-serve`, C callers.
+- Python binding: `arc_at2_config` also lacked its last two fields (`calibration`, `abstain`).
+- Tests: `make -C c test` compares every struct of the Python binding with `c/include/arc.h`.
+
 ## 1.8.0 (2026-12-23)
 
 - **1step Arc Full 2.1.0 needs this version.** Its sound, emotion, speaking-style and speaker-change heads also read two early

@@ -1,13 +1,14 @@
-# libarc (c/): build and unit tests on Linux and macOS on every push / pull request that touches c/.
+# libarc (c/): build and unit tests on Linux and macOS on every push / pull request that touches c/ or
+# bindings/python/ (its struct layouts are checked against c/include/arc.h).
 # The golden parity check needs the Arc weights, which are gated on Hugging Face: it runs only when started by hand
 # (Actions > libarc > Run workflow) and only if the repository has an HF_TOKEN secret with access to WhissleAI/arc-v1.1.
 name: libarc
 
 on:
   push:
-    paths: ["c/**", ".github/workflows/c.yml"]
+    paths: ["c/**", "bindings/python/**", ".github/workflows/c.yml"]
   pull_request:
-    paths: ["c/**", ".github/workflows/c.yml"]
+    paths: ["c/**", "bindings/python/**", ".github/workflows/c.yml"]
   workflow_dispatch:
     inputs:
       parity:
