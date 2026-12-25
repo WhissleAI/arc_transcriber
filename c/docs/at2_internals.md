@@ -1,6 +1,7 @@
 # How libarc runs 1step Arc models
 
-For people working on libarc. To use it in an app, read the [developer guide](../../docs/v2/README.md) and the
+For people working on libarc. Commands run from the `c/` folder unless they start with `c/`.
+To use it in an app, read the [developer guide](../../docs/v2/README.md) and the
 [C API](../../docs/v2/api-c.md).
 
 Unless a section says otherwise, the numbers here were measured on the first v2 checkpoint (`at2-v2-int8`, now followed by

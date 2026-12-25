@@ -19,13 +19,14 @@ ONNX Runtime. Docker is optional (see [docker.md](docker.md)).
 Three models share this layout and this API (`arc_at2_open` / `arc_at2_transcribe` / `arc_at2_stream_*`, Python
 `arc_at2.Model`). They are published in the gated Hugging Face repo
 [WhissleAI/arc-transcriber](https://huggingface.co/WhissleAI/arc-transcriber) (accept the terms once, then `hf auth login`
-or `HF_TOKEN`); `scripts/fetch_model.sh NAME` downloads and checks one into `~/.cache/arc/NAME`.
+or `HF_TOKEN`); `scripts/fetch_model.sh NAME` downloads and checks one into `~/.cache/arc/NAME`. With
+`ARC_AUTO_FETCH=1`, the command-line tools and the server fetch a missing model on first use.
 
 | registry name | model | folder on Hugging Face | size | ASR runs on | extras |
 |---|---|---|---|---|---|
 | `at2-large` | 1step Arc Large (v2.1, int8) | `large/` | 1.6 GB | ONNX Runtime | names linker, Hindi line, calibrated scores |
 | `at2-full` | 1step Arc Full | `full/` | 0.67 GB | ONNX Runtime | names linker; calibrated scores from model version 2.1.0 (needs libarc 1.8.0) |
-| `at2-mini` | 1step Arc Mini | `mini/` | 0.73 GB (0.18 GB without `hindi/`) | libarc's own C (no ONNX Runtime) | Hindi line (ONNX Runtime) |
+| `at2-mini` | 1step Arc Mini | `mini/` | 0.73 GB, of which 0.58 GB is `hindi/` (optional: you can delete that folder) | libarc's own C (no ONNX Runtime) | Hindi line (ONNX Runtime) |
 
 **1step Arc Mini differs in three ways.** Its speech model runs in libarc itself, so a build without ONNX Runtime can transcribe,
 stream and tag. Its streams cut utterances at pauses and send `partial` updates about every second, so the lookahead setting
@@ -51,7 +52,7 @@ You need a model bundle, which is a folder with `asr/`, `tags/` and (optionally)
 ONNX Runtime is inside, and nothing else is needed. The download is for macOS on Apple silicon:
 
 ```bash
-bin/arc-at2 MODEL clip.wav                    # transcript, tags, names
+bin/arc-at2 MODEL clip.wav                    # transcript, tags
 PYTHONPATH=python python -c "import arc_at2; print(arc_at2.Model('MODEL').tag_text('call Jabari Smith').utterance.tags)"
 ```
 
@@ -190,8 +191,9 @@ arc_at2_stream_finish(s);            /* end of audio: the last FINAL */
 arc_at2_stream_close(s);
 ```
 
-Each `arc_at2` has one stream. For several live sessions, open one model per session or per thread: mmapped weights
-are shared by the OS. See [thread safety](api-c.md#thread-safety).
+Each `arc_at2` has one stream. For several live sessions, open one model per session or per thread, and plan memory for
+each. The tag layer and linker are memory-mapped and shared; ONNX Runtime loads its own copy of the speech model (Full, Large) and
+of Hindi every time, about 0.4 GB per open model for Full. See [thread safety](api-c.md#thread-safety).
 
 ### Command line
 

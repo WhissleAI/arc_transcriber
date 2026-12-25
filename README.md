@@ -13,7 +13,7 @@ It runs on your own machine. English speech, 16 kHz mono. Weights are on
 |---|---|---|---|
 | name in this repo | `at2-mini` | `at2-full` | `at2-large` |
 | speech model | 44M parameters | 115M | 0.6B |
-| download | 0.73 GB (0.18 GB without Hindi) | 0.67 GB | 1.6 GB |
+| download | 0.73 GB, of which 0.58 GB is Hindi | 0.67 GB | 1.6 GB |
 | choose it for | laptops and on-device apps | most apps | best transcript, on 8+ cores |
 | links names to your list | no | yes | yes |
 | Hindi translation line | yes | no | yes |
@@ -30,11 +30,12 @@ You need macOS or Linux, a C compiler, `make` and `curl`.
 [model page](https://huggingface.co/WhissleAI/arc-transcriber) (approval is automatic), then log in:
 
 ```bash
-pip install -U huggingface_hub && hf auth login      # or export HF_TOKEN=...
+python3 -m venv .venv && . .venv/bin/activate        # keeps your system Python untouched
+pip install -U huggingface_hub && hf auth login      # or skip both lines and export HF_TOKEN=...
 ```
 
 **2. Get ONNX Runtime.** On macOS, `brew install onnxruntime` and use `ORT=$(brew --prefix onnxruntime)`. On Linux, unpack a
-[release](https://github.com/microsoft/onnxruntime/releases) and set `ORT` to its folder. Mini without Hindi can skip this
+[release](https://github.com/microsoft/onnxruntime/releases) and set `ORT` to its folder, as an absolute path. Mini without Hindi can skip this
 step: leave out `ARC_ORT` below, and use `c/build/` in place of `c/build/nft2/`.
 
 **3. Build, download a model, transcribe.**
@@ -110,7 +111,7 @@ and linked names without running Arc's own recogniser.
   the loop.
 - **Not an alarm detector.** Several sound events are off by default because they fire too often.
 - **Check names and numbers** before acting on them. A names list helps.
-- **One live stream per loaded model.** Open one model per stream; they share the weights in memory.
+- **One live stream per loaded model.** Open one model per stream and plan memory for each: about 0.4 GB for Full.
 
 ## Documentation
 
@@ -122,6 +123,7 @@ and linked names without running Arc's own recogniser.
 | run a server | [Server guide](deploy/README.md) |
 | skip the build | [Prebuilt binaries](docs/v2/prebuilt.md) |
 | see what changed | [Changelog](CHANGELOG.md) |
+| use a cloud API, or tag text on its own | [Whissle SDKs](https://whissle.ai/sdks) · [Arc Tagger](https://github.com/WhissleAI/arc-tagger-c) |
 | keep using Arc v1 or Arc Transcriber Space | [Previous generation](docs/V1.md) |
 
 All pages: [docs/](docs/README.md). Questions and bugs: [Issues](https://github.com/WhissleAI/arc_transcriber/issues).

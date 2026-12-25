@@ -18,7 +18,7 @@ curl -s http://127.0.0.1:8080/v1/audio/transcriptions -F file=@examples/example_
 ```
 
 In an OpenAI SDK, set `base_url="http://127.0.0.1:8080/v1"`. Arc's own fields come with `response_format=verbose_json`; its inputs
-(`names` and others) are ordinary form fields.
+(`names` and others) are ordinary form fields. Leave out `names` with 1step Arc Mini: it cannot link names, and the request fails.
 
 **With a web page:** `scripts/demo.sh` builds the server, downloads a model and opens a local demo with your microphone. It uses the
 older v2.0 model (`at2-v2-int8`, 1.6 GB), which needs no account; `ARC_MODEL=at2-full scripts/demo.sh` uses a current one. Also:
@@ -47,6 +47,12 @@ The contract is in [`openapi.yaml`](openapi.yaml). The Snowflake routes are in
 Point `--model` at a 1step Arc folder or name and the server uses it; the routes stay the same. These models add fields, marked
 "v2" in [`openapi.yaml`](openapi.yaml). 1step Arc Full has no Hindi line, and 1step Arc Mini has no name links and no lookahead
 setting.
+
+What differs from the [Arc v1 options](#request-options):
+
+- `response_format` is `json`, `text` or `verbose_json`. The others return 400.
+- `lookahead` and `ARC_LOOKAHEAD` take `70,6` or `70,1`. The server does not offer 1step Arc Full's `70,13`.
+- Responses report the model id `arc-transcriber-v2` unless you set `ARC_MODEL_ID`.
 
 To check a running server without a browser (Node 22+):
 

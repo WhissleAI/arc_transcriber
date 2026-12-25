@@ -139,8 +139,8 @@ A manifest without the fields, or no manifest at all, loads as before (`model_ve
 - **Handles.** An `arc_at2` is not thread-safe. Make one call at a time on it: transcribe, tag_text, tag_words,
   set_names, set_hindi, set_lookahead, and the stream calls. At most one `arc_at2_stream` may be open on it at a time.
   A second `arc_at2_stream_open` fails with `ARC_E_STATE`, and so do the one-shot calls while a stream is open.
-- **Concurrency.** Open one `arc_at2` per thread, or per live stream; mmapped weights are shared between handles by
-  the OS. Or serialise the calls with your own lock. Distinct handles never share mutable state.
+- **Concurrency.** Open one `arc_at2` per thread, or per live stream; the memory-mapped tag layer and linker are
+  shared between handles by the OS, but ONNX Runtime loads its own copy of the speech and Hindi graphs for each handle. Or serialise the calls with your own lock. Distinct handles never share mutable state.
 - **Results.** An `arc_result` is independent of the handle once returned. Any thread may read or free it.
 - **Callbacks.** Stream callbacks run on the thread that called push / end_turn / finish, inside that call. Do not
   call into the same model or stream from a callback.

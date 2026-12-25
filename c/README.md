@@ -20,7 +20,7 @@ make -C c test                                  # unit tests, no weights needed
 make -C c test ARC_ORT=... AT2=/path/to/model   # also checks a downloaded 1step Arc model
 ```
 
-`ARC_ORT` is an unpacked [ONNX Runtime release](https://github.com/microsoft/onnxruntime/releases), or
+`ARC_ORT` is the absolute path of an unpacked [ONNX Runtime release](https://github.com/microsoft/onnxruntime/releases), or
 `$(brew --prefix onnxruntime)` on macOS.
 
 | built without ONNX Runtime | works |
@@ -46,7 +46,7 @@ Examples, built by `make`: [`examples/at2_live.c`](examples/at2_live.c) (1step A
 
 | command | does |
 |---|---|
-| `arc-at2 MODEL file.wav [--hindi]` | 1step Arc: transcript, tags and names of a file |
+| `arc-at2 MODEL file.wav [--hindi]` | 1step Arc: transcript and tags of a file |
 | `arc-at2-stream MODEL file.wav [--names FILE] [--lookahead 70,1]` | 1step Arc: the file as a live stream |
 | `arc-transcribe`, `arc-stream`, `arc-score` | Arc v1 Mini |
 | `arc-nft2` | Arc Transcriber Space |

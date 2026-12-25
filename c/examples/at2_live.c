@@ -6,6 +6,7 @@
  *
  * MODEL_DIR: scripts/fetch_model.sh --dir at2-full prints it. Any further arguments are names to link to (1step Arc Full
  * and Large). Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0 with the Whissle terms; see LICENSE. */
+#include <signal.h>
 #include <stdio.h>
 #include "arc.h"
 
@@ -24,6 +25,7 @@ static void on_output(const arc_at2_stream_out* o, void* user) {   /* called fro
 }
 
 int main(int argc, char** argv) {
+  signal(SIGINT, SIG_IGN);   /* Ctrl-C stops the recorder; its end of audio then lets the last utterance finish here */
   if (argc < 2) { fprintf(stderr, "usage: %s MODEL_DIR [name ...] < audio.raw\n", argv[0]); return 2; }
   char err[512];
   arc_at2* m = arc_at2_open(argv[1], NULL, err, sizeof err);
@@ -32,6 +34,7 @@ int main(int argc, char** argv) {
   arc_name_entry names[MAX_NAMES] = {{0}};
   int n_names = 0;
   for (int i = 2; i < argc && n_names < MAX_NAMES; i++) names[n_names++].name = argv[i];
+  if (argc - 2 > MAX_NAMES) fprintf(stderr, "using the first %d names\n", MAX_NAMES);
   if (n_names && arc_at2_set_names(m, names, n_names) != 0) { fprintf(stderr, "%s\n", arc_last_error()); arc_at2_destroy(m); return 1; }
 
   arc_at2_stream_config c = {.on_output = on_output};
