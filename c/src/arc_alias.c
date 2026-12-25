@@ -1,6 +1,6 @@
 /* A port of arc_audio kbsnap.py AliasIndex / akey / trim. Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see
  * LICENSE. */
-#include <ctype.h>
+#include "arc_ctype.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -83,7 +83,7 @@ char* arc_alias_akey(const char* t) {
     while (a < b && strchr(".,?!;:\"()[]", t[a])) a++;
     while (b > a && strchr(".,?!;:\"()[]", t[b - 1])) b--;
     size_t n = 0;
-    for (size_t k = a; k < b; ++k) w[n++] = (char)tolower((unsigned char)t[k]);
+    for (size_t k = a; k < b; ++k) w[n++] = (char)arc_tolower((unsigned char)t[k]);
     w[n] = 0;
     /* re.sub("['’]s$", '') */
     if (n >= 2 && w[n - 1] == 's' && w[n - 2] == '\'') n -= 2;

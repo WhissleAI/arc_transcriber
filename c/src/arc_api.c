@@ -3,7 +3,7 @@
  * Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see LICENSE. */
 #include "arc.h"
 
-#include <ctype.h>
+#include "arc_ctype.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -244,7 +244,7 @@ static void build_bias(arc_engine* e, const char* const* names, int n_names, con
         char lw[64];
         size_t j = 0;
         for (const char* c = w[k]; *c && j < sizeof lw - 1; ++c)
-          if (*c != '.') lw[j++] = (char)tolower((unsigned char)*c);
+          if (*c != '.') lw[j++] = (char)arc_tolower((unsigned char)*c);
         lw[j] = 0;
         if (strcmp(lw, "jr") && strcmp(lw, "sr") && strcmp(lw, "ii") && strcmp(lw, "iii") && strcmp(lw, "iv")) {
           last = k;

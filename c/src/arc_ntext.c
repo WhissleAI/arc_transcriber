@@ -3,7 +3,7 @@
  * exact-name layer and the knowledge-base snap. Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see LICENSE. */
 #include "arc_ntext.h"
 
-#include <ctype.h>
+#include "arc_ctype.h"
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -370,7 +370,7 @@ static const struct { uint32_t cp; const char* s; } NFKD_ASCII[] = {
     {0x1F16C, "MR"}, {0x1F190, "DJ"}, {0x1FBF0, "0"}, {0x1FBF1, "1"}, {0x1FBF2, "2"}, {0x1FBF3, "3"},
     {0x1FBF4, "4"}, {0x1FBF5, "5"}, {0x1FBF6, "6"}, {0x1FBF7, "7"}, {0x1FBF8, "8"}, {0x1FBF9, "9"},
 };
-/* str.isupper() of one code point, as ranges */
+/* str.arc_isupper() of one code point, as ranges */
 static const uint32_t UPPER[][2] = {
     {0xC0, 0xD6}, {0xD8, 0xDE}, {0x100, 0x100}, {0x102, 0x102}, {0x104, 0x104}, {0x106, 0x106}, {0x108, 0x108}, {0x10A, 0x10A},
     {0x10C, 0x10C}, {0x10E, 0x10E}, {0x110, 0x110}, {0x112, 0x112}, {0x114, 0x114}, {0x116, 0x116}, {0x118, 0x118}, {0x11A, 0x11A},
@@ -549,7 +549,7 @@ static int cp_isupper(uint32_t cp) {
   }
   return 0;
 }
-/* str.isspace() of one code point */
+/* str.arc_isspace() of one code point */
 static int cp_space(uint32_t c) {
   return c == ' ' || (c >= 9 && c <= 13) || (c >= 0x1C && c <= 0x1F) || c == 0x85 || c == 0xA0 || c == 0x1680 ||
          (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000;
@@ -642,7 +642,7 @@ static char* lower_marked(const char* s) {
   size_t L = s ? strlen(s) : 0, i = 0;
   while (i < L) {
     uint32_t c = u8next(s, &i);
-    if (c < 0x80) sb_putc(&b, (char)tolower((int)c));
+    if (c < 0x80) sb_putc(&b, (char)arc_tolower((int)c));
     else {
       const char* f = lower_ascii(c);
       if (f) sb_puts(&b, f);
@@ -652,12 +652,12 @@ static char* lower_marked(const char* s) {
   return sb_done(&b);
 }
 
-static int isword(char c) { return isalnum((unsigned char)c) || c == '_'; }
+static int isword(char c) { return arc_isalnum((unsigned char)c) || c == '_'; }
 
 /* rescorer.norm */
 char* arc_nt_norm(const char* s) {
   char* a = fold_ascii(s);
-  for (char* p = a; *p; ++p) *p = (char)tolower((unsigned char)*p);
+  for (char* p = a; *p; ++p) *p = (char)arc_tolower((unsigned char)*p);
   /* re.sub("'s\b", '', s) */
   size_t L = strlen(a), o = 0;
   char* c = arc_malloc(L + 1);
@@ -716,7 +716,7 @@ static int oa(char c) { return c == 'o' || c == 'a'; }
 
 char* arc_nt_metaphone(const char* in) {
   char* f = fold_ascii(in);
-  for (char* p = f; *p; ++p) *p = (char)tolower((unsigned char)*p);
+  for (char* p = f; *p; ++p) *p = (char)arc_tolower((unsigned char)*p);
   const char* s = f;
   if (!strncmp(s, "kn", 2) || !strncmp(s, "gn", 2) || !strncmp(s, "pn", 2) || !strncmp(s, "wr", 2) ||
       !strncmp(s, "ae", 2))
@@ -798,7 +798,7 @@ char* arc_nt_metaphone(const char* in) {
   }
   arc_free(f);
   char* o = sb_done(&r);
-  for (char* p = o; *p; ++p) *p = (char)toupper((unsigned char)*p);
+  for (char* p = o; *p; ++p) *p = (char)arc_toupper((unsigned char)*p);
   return o;
 }
 
@@ -1928,7 +1928,7 @@ static int is_suffix(const char* p) {   /* p.lower().strip('.') in (jr, sr, ii, 
   while (a < e && p[a] == '.') a++;
   while (e > a && p[e - 1] == '.') e--;
   size_t n = 0;
-  for (size_t i = a; i < e; ++i) b[n++] = (char)tolower((unsigned char)p[i]);
+  for (size_t i = a; i < e; ++i) b[n++] = (char)arc_tolower((unsigned char)p[i]);
   b[n] = 0;
   return !strcmp(b, "jr") || !strcmp(b, "sr") || !strcmp(b, "ii") || !strcmp(b, "iii") || !strcmp(b, "iv");
 }

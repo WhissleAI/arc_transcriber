@@ -10,7 +10,7 @@
 #include "arctag.h"
 #endif
 
-#include <ctype.h>
+#include "arc_ctype.h"
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -241,7 +241,7 @@ static int wkey_cps(const char* w, uint32_t* out) {
     uint32_t c = cp[i];
     if (c >= 'A' && c <= 'Z') c += 32;
     if (c < 0x80) {
-      if (isalnum((int)c) || c == '_' || c == '\'') cp[k++] = c;
+      if (arc_isalnum((int)c) || c == '_' || c == '\'') cp[k++] = c;
     } else if (!(c >= 0x2010 && c <= 0x206F))
       cp[k++] = c;
   }
@@ -295,7 +295,7 @@ static char* lkey(const char* w) {
     uint32_t c = cp[i];
     if (c >= 'A' && c <= 'Z') c += 32;
     if (c < 0x80) {
-      if (isalnum((int)c) || c == '_' || c == '\'') utf8_put(&b, c);
+      if (arc_isalnum((int)c) || c == '_' || c == '\'') utf8_put(&b, c);
     } else if (!(c >= 0x2010 && c <= 0x206F))
       utf8_put(&b, c);
   }
@@ -1179,7 +1179,7 @@ int arc_nft2_set_names(arc_nft2* m, const arc_name_entry* names, int n) {
     for (int a = -1; a < m->kb[i].n_aliases; ++a) {
       const char* ph = a < 0 ? m->kb[i].name : m->kb[i].aliases[a];
       int blank = 1;
-      for (const char* c = ph; *c; ++c) blank &= isspace((unsigned char)*c) != 0;
+      for (const char* c = ph; *c; ++c) blank &= arc_isspace((unsigned char)*c) != 0;
       if (blank) continue;
       int* ids;
       int k = pieces_encode(m, ph, &ids);
@@ -2608,7 +2608,7 @@ static void common_build(arc_nft2* m) {
     const char* p = m->piece[i];
     if (p[0] != 1 || !p[1]) continue;
     char* x = arc_strdup(p + 1);
-    for (char* c = x; *c; ++c) *c = (char)tolower((unsigned char)*c);
+    for (char* c = x; *c; ++c) *c = (char)arc_tolower((unsigned char)*c);
     m->common[m->n_common++] = x;
   }
   qsort(m->common, (size_t)m->n_common, sizeof(char*), cmp_str);
@@ -2636,7 +2636,7 @@ static void almost_names(arc_nft2* m, arc_result_build* R) {
     for (int a = 0; a < m->kb[i].n_aliases; ++a) {
       const char* al = m->kb[i].aliases[a];
       int blank = 1;
-      for (const char* c = al; *c; ++c) blank &= isspace((unsigned char)*c) != 0;
+      for (const char* c = al; *c; ++c) blank &= arc_isspace((unsigned char)*c) != 0;
       if (!blank) fm[nf++] = (arc_form){al, i};
     }
   }
@@ -3415,7 +3415,7 @@ static void live_entities(arc_nft2_stream* s, rword* w, int nst, float t) {
       for (int a = 0; a < m->kb[e].n_aliases; ++a) {
         const char* al = m->kb[e].aliases[a];
         int blank = 1;
-        for (const char* c = al; *c; ++c) blank &= isspace((unsigned char)*c) != 0;
+        for (const char* c = al; *c; ++c) blank &= arc_isspace((unsigned char)*c) != 0;
         if (!blank) fm[nf++] = (arc_form){al, e};
       }
     }
@@ -3746,7 +3746,7 @@ static char* beam_text(const arc_nft2* m, const int* ids, int n) {
   for (int i = 0; i < n; ++i) {
     const char* p = ids[i] >= 0 && ids[i] < m->n_piece ? m->piece[ids[i]] : "";
     for (; *p; ++p) {
-      int ws = *p == 1 || isspace((unsigned char)*p);
+      int ws = *p == 1 || arc_isspace((unsigned char)*p);
       if (ws) sp = 1;
       else {
         if (sp && b.n) sb_putn(&b, " ", 1);
@@ -3763,10 +3763,10 @@ static int split_ws(const char* s, char*** out) {
   int n = 0, cap = 8;
   char** w = arc_malloc(sizeof(char*) * (size_t)cap);
   while (*s) {
-    while (*s && isspace((unsigned char)*s)) s++;
+    while (*s && arc_isspace((unsigned char)*s)) s++;
     if (!*s) break;
     const char* e = s;
-    while (*e && !isspace((unsigned char)*e)) e++;
+    while (*e && !arc_isspace((unsigned char)*e)) e++;
     if (n == cap) {
       cap *= 2;
       char** x = arc_malloc(sizeof(char*) * (size_t)cap);

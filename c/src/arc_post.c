@@ -2,7 +2,7 @@
  * phonetic.py and nft2_post.py (see arc_post.h). Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see LICENSE. */
 #include "arc_post.h"
 
-#include <ctype.h>
+#include "arc_ctype.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,7 +42,7 @@ char* arc_post_wk(const char* w) {
   pbuf b = {0};
   pb_put(&b, "");
   for (const unsigned char* p = (const unsigned char*)(w ? w : ""); *p; ++p) {
-    int c = *p < 0x80 ? tolower(*p) : 0;
+    int c = *p < 0x80 ? arc_tolower(*p) : 0;
     if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '\'') {
       char ch = (char)c;
       pb_putn(&b, &ch, 1);
@@ -124,24 +124,24 @@ typedef struct {
 
 static int is_digits_num(const char* t) {   /* ^\d+(?:,\d{3})*(?:\.\d+)?$ */
   const char* p = t;
-  if (!isdigit((unsigned char)*p)) return 0;
-  while (isdigit((unsigned char)*p)) p++;
+  if (!arc_isdigit((unsigned char)*p)) return 0;
+  while (arc_isdigit((unsigned char)*p)) p++;
   while (*p == ',') {
     for (int k = 1; k <= 3; ++k)
-      if (!isdigit((unsigned char)p[k])) return 0;
-    if (isdigit((unsigned char)p[4])) return 0;
+      if (!arc_isdigit((unsigned char)p[k])) return 0;
+    if (arc_isdigit((unsigned char)p[4])) return 0;
     p += 4;
   }
   if (*p == '.') {
     p++;
-    if (!isdigit((unsigned char)*p)) return 0;
-    while (isdigit((unsigned char)*p)) p++;
+    if (!arc_isdigit((unsigned char)*p)) return 0;
+    while (arc_isdigit((unsigned char)*p)) p++;
   }
   return *p == 0;
 }
 
 static int keep_qchar(unsigned char c) {
-  return c >= 0x80 || isalnum(c) || c == '_' || c == '%' || c == '.' || c == ',' || c == '\'' || c == '/' || c == '-';
+  return c >= 0x80 || arc_isalnum(c) || c == '_' || c == '%' || c == '.' || c == ',' || c == '\'' || c == '/' || c == '-';
 }
 
 /* quantity.tokens */
@@ -172,7 +172,7 @@ static int q_tokens(const char* const* words, int n, qtok** out) {
         p += 3;
         continue;
       }
-      unsigned char c = (unsigned char)(*p < 0x80 ? tolower(*p) : *p);
+      unsigned char c = (unsigned char)(*p < 0x80 ? arc_tolower(*p) : *p);
       if (keep_qchar(c)) pb_putn(&b, (const char*)&c, 1);
       p++;
     }
@@ -189,7 +189,7 @@ static int q_tokens(const char* const* words, int n, qtok** out) {
     /* ^(\d+(?:,\d{3})*(?:\.\d+)?)(%|km|cm|mm|kg|m|s)?$ */
     static const char* const SUF[] = {"%", "km", "cm", "mm", "kg", "m", "s", NULL};
     int matched = 0;
-    if (isdigit((unsigned char)*s)) {
+    if (arc_isdigit((unsigned char)*s)) {
       size_t L = strlen(s);
       for (int k = -1; SUF[k + 1] || k == -1; ++k) {
         const char* suf = k < 0 ? "" : SUF[k];
@@ -691,7 +691,7 @@ static char* letters_of(const char* s) {
   pbuf b = {0};
   pb_put(&b, "");
   for (const unsigned char* p = (const unsigned char*)(s ? s : ""); *p; ++p) {
-    int c = *p < 0x80 ? tolower(*p) : 0;
+    int c = *p < 0x80 ? arc_tolower(*p) : 0;
     if (c >= 'a' && c <= 'z') {
       char ch = (char)c;
       pb_putn(&b, &ch, 1);
@@ -719,7 +719,7 @@ double arc_almost_p(const char* heard, const char* form, const arc_almost_cfg* c
 static int n_words_of(const char* s) {
   int n = 0, in = 0;
   for (; *s; ++s) {
-    int sp = isspace((unsigned char)*s);
+    int sp = arc_isspace((unsigned char)*s);
     if (!sp && !in) n++;
     in = !sp;
   }
@@ -730,9 +730,9 @@ static int suffix_ok(const char* heard, const char* form) {
   int nf = n_words_of(form);
   if (nf < 2) return 1;
   const char* e = form + strlen(form);
-  while (e > form && isspace((unsigned char)e[-1])) e--;
+  while (e > form && arc_isspace((unsigned char)e[-1])) e--;
   const char* b = e;
-  while (b > form && !isspace((unsigned char)b[-1])) b--;
+  while (b > form && !arc_isspace((unsigned char)b[-1])) b--;
   char* last = arc_malloc((size_t)(e - b) + 1);
   memcpy(last, b, (size_t)(e - b));
   last[e - b] = 0;
