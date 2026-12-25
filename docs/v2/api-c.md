@@ -2,7 +2,7 @@
 
 The header is `c/include/arc.h` (the section "Arc Transcriber v2"). Link `libarc.a`, or `libarc.dylib` / `libarc.so`
 built with `make -C c shared`. 1step Arc Full and Large need a libarc built with ONNX Runtime (`make ARC_ORT=...`)
-for audio, and so does Hindi. 1step Arc Mini's audio and typed-text tagging need only libc. This page covers libarc 1.8.1 (`ARC_VERSION`, ABI 2).
+for audio, and so does Hindi. 1step Arc Mini's audio and typed-text tagging need only libc. This page covers libarc 1.8.2 (`ARC_VERSION`, ABI 2).
 
 ## Lifecycle
 
@@ -49,7 +49,7 @@ Always initialise the struct with `arc_at2_config_default`. Fields may be added 
 | `int arc_at2_model_info(const arc_at2* m, arc_at2_info* out)` | the folder, `MANIFEST.json` `name` / `model_version` (`"unknown"` when absent) / `min_libarc`, `ARC_VERSION`, the loaded components, `asr_on_first_use`, lookahead, `hindi_int8` (-1 when there is no Hindi), load mode, threads, heads (total / reported), and the ONNX Runtime backend (`"none"` without it) |
 | `int arc_at2_n_heads(const arc_at2* m)` | the model's tag heads (0 without the tag layer) |
 | `int arc_at2_head_desc(const arc_at2* m, int i, arc_at2_head_info* out)` | head i: `name`, `kind`, `n`, `labels`, `enabled` (reported), `computed` |
-| `const char* arc_version(void)`, `int arc_abi_version(void)` | `"1.8.1"`, 2 |
+| `const char* arc_version(void)`, `int arc_abi_version(void)` | `"1.8.2"`, 2 |
 | `int arc_version_compare(const char* a, const char* b)` | -1 / 0 / 1 for `"MAJOR.MINOR.PATCH"` |
 
 ## Calls

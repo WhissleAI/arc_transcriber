@@ -3,10 +3,10 @@
 Library versions of the C runtime in `c/` (`ARC_VERSION`). The ABI has been 2 throughout. Model versions are listed on the
 [model page](https://huggingface.co/WhissleAI/arc-transcriber).
 
-## Unreleased
+## 1.8.2 (2026-12-24)
 
 - Text handling no longer depends on the system locale: under a UTF-8 locale, words with accented or other non-ASCII letters could
-  be split (#38). The 1.8.1 binaries do not have this fix yet; a build from source does.
+  be split (#38).
 - Fixed: `raspberry-pi/install.sh`, `deploy/fetch_weights.sh` and the Hugging Face endpoint file asked for Arc v1 Mini without a
   revision. Since the model repository moved to the 1step Arc models, they fetched weights that Arc v1 code cannot open. They now
   pin revision `v1.2.0`.
