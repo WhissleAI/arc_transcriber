@@ -1,8 +1,8 @@
-# Arc Transcriber v2 C API (`arc_at2_*`)
+# C API for 1step Arc models (`arc_at2_*`)
 
 The header is `c/include/arc.h` (the section "Arc Transcriber v2"). Link `libarc.a`, or `libarc.dylib` / `libarc.so`
-built with `make -C c shared`. Audio needs a libarc built with ONNX Runtime (`make ARC_ORT=...`). Typed-text tagging
-needs only libc. This page covers libarc 1.8.1 (`ARC_VERSION`, ABI 2).
+built with `make -C c shared`. 1step Arc Full and Large need a libarc built with ONNX Runtime (`make ARC_ORT=...`)
+for audio, and so does Hindi. 1step Arc Mini's audio and typed-text tagging need only libc. This page covers libarc 1.8.1 (`ARC_VERSION`, ABI 2).
 
 ## Lifecycle
 
@@ -12,7 +12,7 @@ char err[1024];
 arc_at2_config c;
 arc_at2_config_default(&c);                 /* always start from the defaults */
 c.components = ARC_AT2_ASR | ARC_AT2_TAGS | ARC_AT2_LINKER;
-arc_at2* m = arc_at2_open("at2-v2-int8", &c, err, sizeof err);
+arc_at2* m = arc_at2_open("models/at2-full", &c, err, sizeof err);
 if (!m) { fprintf(stderr, "%s (code %d)\n", err, arc_last_error_code()); return 1; }
 /* ... arc_at2_transcribe / arc_at2_tag_text / arc_at2_stream_* ... */
 arc_at2_destroy(m);
@@ -34,7 +34,7 @@ arc_at2_destroy(m);
 | `heads`, `n_heads` | NULL, 0 (all) | tag heads to compute and report, by name ([tags.md](tags.md)). Others are not computed: their projection is skipped. `ent` is computed for the linker and `num` for Hindi number placeholders, but these are reported only if listed. An unknown name gives `ARC_E_ARG`, and the message lists the model's heads. |
 | `precision` | `ARC_AT2_PRECISION_AUTO` | `_INT8` / `_FP32`: which file to load where a component ships both. In today's bundles that is the Hindi step graph (`hindi_step.onnx` / `hindi_step.int8.onnx`). AUTO = float when present. When only one file exists, it is used. |
 | `threads` | 4 | libarc's pool and ONNX Runtime intra-op threads (0 = 4) |
-| `lookahead` | NULL | `"70,1"` (160 ms ASR chunks) or `"70,6"` (560 ms). NULL = `asr/config.json`'s default. Streams use `"70,6"` unless this or the stream config names one. |
+| `lookahead` | NULL | `"70,1"` (160 ms ASR chunks), `"70,6"` (560 ms) or, in 1step Arc Full, `"70,13"` (1.12 s). 1step Arc Mini ignores it. NULL = `asr/config.json`'s default. Streams use `"70,6"` unless this or the stream config names one. |
 | `hindi_beam` | 0 (= 4) | Hindi beam width; 1 = greedy |
 | `hindi_num_placeholders` | -1 (on) | spoken numbers kept exact through Hindi (0 off, 1 on) |
 | `load` | `ARC_AT2_LOAD_MMAP` | `_READ` reads libarc's weight files (`tags/`, the linker) into memory at open instead of mapping them. ONNX Runtime loads the ASR and Hindi graphs its own way in both modes. |
@@ -116,7 +116,7 @@ failing call.
 | `ARC_E_ARG` (1) | a bad argument: NULL handle, unknown head, bad enum, `n < 0` |
 | `ARC_E_MODEL` (2) | a model file missing, unreadable or malformed (the message has the path) |
 | `ARC_E_VERSION` (3) | `MANIFEST.json` `min_libarc` is newer than this libarc |
-| `ARC_E_UNSUPPORTED` (4) | not built in (audio without ONNX Runtime), or not possible this way (ASR from blobs) |
+| `ARC_E_UNSUPPORTED` (4) | not built in (Full or Large audio, or Hindi, without ONNX Runtime), or not possible this way (ASR from blobs) |
 | `ARC_E_STATE` (5) | not now: a component not loaded, a second stream, a call while a stream is open, a finished stream |
 | `ARC_E_NOMEM` (6) | out of memory |
 | `ARC_E_RUNTIME` (7) | inference failed (an ONNX Runtime error) |

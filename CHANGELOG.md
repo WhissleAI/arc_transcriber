@@ -3,6 +3,16 @@
 Library versions of the C runtime in `c/` (`ARC_VERSION`). The ABI has been 2 throughout. Model versions are listed on the
 [model page](https://huggingface.co/WhissleAI/arc-transcriber).
 
+## Unreleased
+
+- Text handling no longer depends on the system locale: under a UTF-8 locale, words with accented or other non-ASCII letters could
+  be split (#38). The 1.8.1 binaries do not have this fix yet; a build from source does.
+- Fixed: `raspberry-pi/install.sh`, `deploy/fetch_weights.sh` and the Hugging Face endpoint file asked for Arc v1 Mini without a
+  revision. Since the model repository moved to the 1step Arc models, they fetched weights that Arc v1 code cannot open. They now
+  pin revision `v1.2.0`.
+- New example: `c/examples/at2_live.c`, live audio from stdin to transcript, tags and linked names.
+- Documentation reorganised around 1step Arc Mini, Full and Large; the previous generation moved to `docs/V1.md`.
+
 ## 1.8.1 (2026-12-23)
 
 - Python binding: live tags in a stream no longer vary between identical runs. The binding's copy of `arc_at2_stream_config` lacked
@@ -22,8 +32,7 @@ Library versions of the C runtime in `c/` (`ARC_VERSION`). The ABI has been 2 th
 - Calibration: `c/tools/at2_calibrate.py fit --strict` ships a cutoff only where the development data supports it; `calibration.json`
   can set a threshold per sound event.
 - Tests: clips with no recognised words (empty, silence, noise) give finite scores, one-shot, streamed and next to speech.
-- `release/small/at2-full-2.1.0.json.in` is the registry entry for 1step Arc Full 2.1.0. `models/at2-full.json` keeps pointing at 2.0.0 until the
-  new folder is on Hugging Face and the commit is filled in.
+- `release/small/at2-full-2.1.0.json.in` is the registry entry for 1step Arc Full 2.1.0. `models/at2-full.json` has pointed at 2.1.0 since 2026-12-23.
 - Export and packaging: `export_at2_asr.py --early`, `export_at2_tags.py`, `release/small/build_small_release.py --snap`,
   `release/small/parity_early.py`.
 

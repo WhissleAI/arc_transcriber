@@ -1,4 +1,8 @@
-# Model notice: Arc Transcriber v2 weights (`at2-v2-int8`)
+# Model notice: Arc Transcriber v2.0 weights (`at2-v2-int8`)
+
+This notice covers the bundle `at2-v2-int8`, which `scripts/demo.sh` uses by default. 1step Arc Mini, Full and Large carry their own
+notices in the [model repository](https://huggingface.co/WhissleAI/arc-transcriber): see `NOTICE` at its top and `NOTICE` or
+`MANIFEST.json` in each model folder.
 
 This repository holds code only. `scripts/fetch_model.sh at2-v2-int8` downloads the Arc Transcriber v2 int8 bundle
 (listed with sizes and sha256 in [`models/at2-v2-int8.json`](models/at2-v2-int8.json)) from public links into

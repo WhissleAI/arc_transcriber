@@ -1,4 +1,4 @@
-# Arc Transcriber v2 Python binding (`import arc_at2`)
+# Python API for 1step Arc models (`import arc_at2`)
 
 The binding lives in `bindings/python`. It is a thin ctypes layer over libarc's `arc_at2_*` API ([api-c.md](api-c.md))
 and needs NumPy only. Install it with `pip install -e bindings/python` after `make -C c shared [ARC_ORT=...]`.
@@ -26,13 +26,13 @@ arc_at2.Model(model, *, components=None, heads=None, hindi=False, threads=4, loo
 
 | argument | |
 |---|---|
-| `model` | a folder, or a registry name (`at2-v2-int8`) resolved to `${ARC_MODEL_HOME:-~/.cache/arc}/NAME`, the folder `scripts/fetch_model.sh` fills. `None` with `blobs`. |
+| `model` | a folder, or a registry name (`at2-full`) resolved to `${ARC_MODEL_HOME:-~/.cache/arc}/NAME`, the folder `scripts/fetch_model.sh` fills. `None` with `blobs`. |
 | `components` | any of `"asr"`, `"tags"`, `"linker"`, `"hindi"`. `None` = tags + linker, with the ASR on the first audio call when it can load. |
 | `heads` | tag head names to compute and report (`None` = all; `Model.catalog()` lists them) |
 | `hindi` | `True` adds `"hindi"` (with `components=None`: tags, linker, Hindi, and the ASR when available) |
 | `precision` | `"auto"`, `"int8"` or `"fp32"`, for components that ship both ([api-c.md](api-c.md#load-config-arc_at2_config)) |
 | `load` | `"mmap"` or `"read"` (libarc's weight files read into memory at load) |
-| `lookahead` | `"70,1"`, `"70,6"` or `None` |
+| `lookahead` | `"70,1"`, `"70,6"`, `"70,13"` (1step Arc Full only) or `None` |
 | `hindi_beam`, `hindi_numbers` | Hindi beam (0 = 4, 1 = greedy); number placeholders (`None` = default on) |
 | `blobs` | `{"tags/tags.json": bytes, ...}`: the C parts from memory (the binding keeps the bytes alive) |
 
@@ -92,7 +92,7 @@ Every libarc failure raises an `ArcError` subclass. `.code` is the `ARC_E_*` val
 | `ArgumentError` (also a `ValueError`) | `ARC_E_ARG` |
 | `ModelError` | `ARC_E_MODEL` (and an unresolvable registry name) |
 | `VersionError` | `ARC_E_VERSION` |
-| `UnsupportedError` | `ARC_E_UNSUPPORTED`, such as audio with a libarc built without ONNX Runtime |
+| `UnsupportedError` | `ARC_E_UNSUPPORTED`, such as Full or Large audio with a libarc built without ONNX Runtime |
 | `StateError` | `ARC_E_STATE` |
 | `MemoryError` | `ARC_E_NOMEM` |
 | `ArcError` | anything else |
@@ -105,7 +105,7 @@ the GIL during libarc calls, so separate models on separate threads run in paral
 ## Tests
 
 ```bash
-ARC_AT2_MODEL=/path/to/at2-v2-int8 python -m pytest bindings/python/tests
+ARC_AT2_MODEL=/path/to/at2-full python -m pytest bindings/python/tests
 ```
 
 The audio tests skip when libarc has no ONNX Runtime. Point `ARC_LIB` at a text-only build to run the no-ONNX-Runtime

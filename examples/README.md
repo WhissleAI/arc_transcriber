@@ -1,5 +1,10 @@
 # Examples
 
+**1step Arc Mini, Full and Large:** [`c/examples/at2_live.c`](../c/examples/at2_live.c) (live audio in C) and the recipes in the
+[developer guide](../docs/v2/README.md#pick-your-use-case). The clip and names list below work with every model.
+
+**Previous generation** ([Arc v1](../docs/V1.md)): the Python scripts below.
+
 | file | what |
 |---|---|
 | [`quickstart.py`](quickstart.py) | Arc Mini (or full) offline and live on the bundled clip: transcript, names, numbers, events |

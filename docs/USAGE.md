@@ -1,4 +1,7 @@
-# Using arc_transcriber
+# Arc v1: commands and Python API
+
+> Previous generation. For 1step Arc Mini, Full and Large, read the [developer guide](v2/README.md). Which is which:
+> [V1.md](V1.md).
 
 The CLI, the Python API and the output schema for Arc Mini and Arc Transcriber (full). Arc Transcriber Space has its
 own page: [SPACE.md](SPACE.md).
@@ -10,7 +13,7 @@ pip install git+https://github.com/WhissleAI/arc_transcriber
 pip install "arc-transcriber[live] @ git+https://github.com/WhissleAI/arc_transcriber"   # + microphone and live external ASR
 ```
 
-The first run downloads `WhissleAI/arc-v1.1` into the Hugging Face cache (only the folder of the model you use). The
+The first run downloads the v1 weights (`WhissleAI/arc-v1.1`, pinned to `v1.2.0`) into the Hugging Face cache (only the folder of the model you use). The
 model repo is gated with automatic approval: accept its terms on Hugging Face while logged in, then `hf auth login` or
 set `HF_TOKEN`. Arc Transcriber (full) also downloads the public `nvidia/parakeet-tdt-0.6b-v2`; NeMo is not needed.
 
@@ -189,4 +192,4 @@ ARC_LIVE_ASR=deepgram,assemblyai,speechmatics pytest -q tests/test_integrations.
 python scripts/check_parity.py --backbone mini --candidate out.json   # check a port, see PORTING.md
 ```
 
-Benchmarks against other systems are on the [model card](https://huggingface.co/WhissleAI/arc-v1.1).
+Benchmarks against other systems are on the [v1 model card](https://huggingface.co/WhissleAI/arc-transcriber/blob/v1.2.0/README.md).

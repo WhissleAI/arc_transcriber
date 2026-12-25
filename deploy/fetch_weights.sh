@@ -4,15 +4,15 @@
 #
 #   HF_TOKEN=hf_... deploy/fetch_weights.sh [mini] [tagger]      (default: mini)
 #
-#   mini    WhissleAI/arc-v1.1, folder mini/  -> deploy/weights/mini        (68 MB; the repo is gated with automatic
+#   mini    WhissleAI/arc-transcriber, folder mini/  -> deploy/weights/mini        (68 MB; the repo is gated with automatic
 #           approval: accept its terms once on huggingface.co and use a read token)
 #   tagger  WhissleAI/arc-tagger @ v0.4.1, onnx/ -> deploy/weights/arc-tagger (for Dockerfile.combined; public)
-# Env: ARC_REVISION (default main; pin a commit for reproducible images), ARCTAG_REVISION (v0.4.1), DEST (deploy/weights).
+# Env: ARC_REVISION (default v1.2.0, the Arc v1 Mini weights; main holds the 1step Arc models), ARCTAG_REVISION (v0.4.1), DEST (deploy/weights).
 # Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0 with the Whissle terms; see LICENSE.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DEST="${DEST:-$HERE/weights}"
-ARC_REV="${ARC_REVISION:-main}"
+ARC_REV="${ARC_REVISION:-v1.2.0}"
 TAG_REV="${ARCTAG_REVISION:-v0.4.1}"
 WHAT=("$@")
 [ ${#WHAT[@]} -eq 0 ] && WHAT=(mini)
@@ -28,12 +28,12 @@ for w in "${WHAT[@]}"; do
   case "$w" in
     mini)
       out="$DEST/mini"; mkdir -p "$out"
-      get WhissleAI/arc-v1.1 "$ARC_REV" MANIFEST.sha256 "$out/.manifest" || {
-        echo "cannot read WhissleAI/arc-v1.1 (gated): accept its terms on huggingface.co and set HF_TOKEN" >&2; exit 1; }
+      get WhissleAI/arc-transcriber "$ARC_REV" MANIFEST.sha256 "$out/.manifest" || {
+        echo "cannot read WhissleAI/arc-transcriber (gated): accept its terms on huggingface.co and set HF_TOKEN" >&2; exit 1; }
       grep ' \./mini/' "$out/.manifest" | while read -r sum path; do
         rel="${path#./mini/}"
         echo "fetching mini/$rel"
-        get WhissleAI/arc-v1.1 "$ARC_REV" "mini/$rel" "$out/$rel"
+        get WhissleAI/arc-transcriber "$ARC_REV" "mini/$rel" "$out/$rel"
         echo "$sum  $rel" >> "$out/.sums"
       done
       (cd "$out" && sha -c .sums && rm -f .sums .manifest)

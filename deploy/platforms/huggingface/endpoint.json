@@ -9,8 +9,8 @@
     "scaling": {"minReplica": 1, "maxReplica": 2}
   },
   "model": {
-    "repository": "WhissleAI/arc-v1.1",
-    "revision": "main",
+    "repository": "WhissleAI/arc-transcriber",
+    "revision": "v1.2.0",
     "task": "custom",
     "framework": "custom",
     "image": {

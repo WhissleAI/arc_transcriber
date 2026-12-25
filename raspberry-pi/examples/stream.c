@@ -1,9 +1,9 @@
 /* Live audio through an Arc stream: 16 kHz mono 16-bit PCM on stdin (a microphone via arecord, a file, a pipe),
  * one line per record on stdout as it happens.
  *   cc stream.c -I../../c/include ../../c/build/libarc.a -lm -pthread -o stream
- *   arecord -q -f S16_LE -r 16000 -c 1 -t raw | ./stream arc-v1.1/mini            # Arc's own transcript
- *   arecord -q -f S16_LE -r 16000 -c 1 -t raw | ./stream arc-v1.1/mini --heads    # tags only, no decoder
- *   sox clip.wav -t raw -r 16000 -c 1 -b 16 -e signed - | ./stream arc-v1.1/mini
+ *   arecord -q -f S16_LE -r 16000 -c 1 -t raw | ./stream arc-v1/mini            # Arc's own transcript
+ *   arecord -q -f S16_LE -r 16000 -c 1 -t raw | ./stream arc-v1/mini --heads    # tags only, no decoder
+ *   sox clip.wav -t raw -r 16000 -c 1 -b 16 -e signed - | ./stream arc-v1/mini
  * Options: --heads, --threads N (default 2), --partial-ms N (default 1000; -1: none), --delay-ms N (read-out delay:
  * 0, 100, 200, 300 = default, 500, 800), --domain D (default assistant), --frames (also the 10 Hz read-out).
  * Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see LICENSE. */

@@ -1,7 +1,7 @@
 """Conformance checks for arc-serve: every route, the error contract, realtime streaming, and parity with the Python
 reference (arc_audio) on the same audio.
 
-    python deploy/conformance/conformance.py --url http://127.0.0.1:8080 --model-dir /path/arc-v1.1/mini \
+    python deploy/conformance/conformance.py --url http://127.0.0.1:8080 --model-dir /path/arc-v1/mini \
         [--python /path/to/python-with-arc_audio] [--skip-reference] [--combined] [--report out.json]
 
 Parity: c/tools/dump_names.py runs arc_audio's Arc.predict on each clip; the server's response_format=arc_json writes the

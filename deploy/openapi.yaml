@@ -358,7 +358,7 @@ components:
       type: object
       description: |
         (v2) Every utterance-level head of the tag layer, keyed by head name (intent2, act, emo, subject, intent_lg, slurp,
-        role, gender, ta_rate, pii_ask, safety, dim, tone, vm, ...; c/README.md lists them): `cls` / `soft` heads
+        role, gender, ta_rate, pii_ask, safety, dim, tone, vm, ...; docs/v2/tags.md lists them): `cls` / `soft` heads
         `{label, p}` (`soft` also `dist`: every label's p), single binary heads `{p}`, regression heads `{label: value}`
         in the label's units, multi-label heads `{label: p}` for p >= 0.5. Word, frame and per-second heads are given as
         `tags` and `events` instead.

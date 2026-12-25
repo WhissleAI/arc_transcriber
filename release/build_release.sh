@@ -130,7 +130,7 @@ fi
 cat > "$STAGE/README.txt" <<EOF
 Arc Transcriber v2 prebuilt, libarc $VERSION for $PLAT (ONNX Runtime $ORT_VERSION bundled in lib/, MIT, see licenses/).
 No Docker, no Python needed for the binaries. The model weights are not included: fetch a bundle first
-(scripts/fetch_model.sh at2-v2-int8 in the arc_transcriber repo).
+(scripts/fetch_model.sh at2-full in the arc_transcriber repo).
 
   bin/arc-at2 MODEL_DIR clip.wav [--hindi]          one-shot transcript + tags + names
   bin/arc-at2-stream MODEL_DIR clip.wav             live streaming from a file

@@ -62,7 +62,7 @@ Steps in [snowflake/native_app/](snowflake/native_app/README.md#provider-steps).
 
 ## Listing copy (model card)
 
-**Model**: Arc Mini (`WhissleAI/arc-v1.1`, `mini/`), served by libarc 1.4.1 (ABI 2). About 71 MB of weights.
+**Model**: Arc Mini v1 (`WhissleAI/arc-transcriber` at revision `v1.2.0`, `mini/`), served by libarc 1.4.1 (ABI 2). About 71 MB of weights.
 
 **Does**: English transcripts, punctuated and cased, with inline tags and word times; names linked to a caller's list;
 numbers with values (scores, durations, times, money, dates); device-directed, intent and dialogue-act read-outs;
@@ -78,7 +78,7 @@ compressed audio (send WAV or PCM).
 **Speed and memory** (Apple M3 Pro, 4 threads): real-time factor 0.026 (transcript only) to 0.046 (everything);
 loads in 30-90 ms; about 180 MB for a 30 s clip. Raspberry Pi 5: RTF 0.24-0.37 on 4 threads.
 
-**Accuracy**: on the [model card](https://huggingface.co/WhissleAI/arc-v1.1).
+**Accuracy**: on the [model card](https://huggingface.co/WhissleAI/arc-transcriber/blob/v1.2.0/README.md).
 
 **Licence**: CC BY-NC 4.0 with the Whissle terms ([LICENSE](../../LICENSE)); Moonshine-streaming-tiny inside `mini/`
 is MIT. Commercial use: ksingla@whissle.ai.
