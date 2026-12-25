@@ -1,8 +1,20 @@
 # Prebuilt binaries
 
-`release/build_release.sh` builds the release assets for the platform it runs on. Each one is a single tarball,
-`arc-transcriber-v2-<libarc version>-<platform>.tar.gz`, plus a `.sha256` file. No Docker is involved and nothing is
-published: you attach the files to a GitHub release yourself.
+## Download
+
+The [latest release](https://github.com/WhissleAI/arc_transcriber/releases/latest) has a build for **macOS on Apple silicon**.
+There is no Linux download yet: [build one yourself](#build-one-yourself).
+
+```bash
+gh release download v2-libarc-1.8.1 -R WhissleAI/arc_transcriber      # or use the release page
+shasum -a 256 -c arc-transcriber-v2-1.8.1-macos-arm64.tar.gz.sha256
+tar -xzf arc-transcriber-v2-1.8.1-macos-arm64.tar.gz
+xattr -dr com.apple.quarantine arc-transcriber-v2-1.8.1-macos-arm64   # signed ad hoc, not notarised
+arc-transcriber-v2-1.8.1-macos-arm64/bin/arc-at2 /path/to/at2-full clip.wav
+```
+
+The tarball has no model weights. `scripts/fetch_model.sh` in this repository gets them, and the binaries take the model folder
+as their first argument (`--model` for arc-serve).
 
 ```
 arc-transcriber-v2-1.8.1-macos-arm64/
@@ -15,14 +27,14 @@ arc-transcriber-v2-1.8.1-macos-arm64/
   LICENSE, NOTICE, README.txt
 ```
 
-The tarball has no model weights. Get a bundle separately; the binaries take its folder as their first argument
-(`--model` for arc-serve).
+## Build one yourself
 
-## Build
+`release/build_release.sh` makes `arc-transcriber-v2-<libarc version>-<platform>.tar.gz` and a `.sha256` file for the platform it
+runs on. It publishes nothing.
 
 ```bash
-release/build_release.sh --model /path/to/at2-v2-int8            # downloads ONNX Runtime 1.23.2 into ~/.cache/arc
-release/build_release.sh --ort /path/to/onnxruntime-osx-arm64-1.23.2 --model /path/to/at2-v2-int8
+release/build_release.sh --model /path/to/at2-full            # downloads ONNX Runtime 1.23.2 into ~/.cache/arc
+release/build_release.sh --ort /path/to/onnxruntime-osx-arm64-1.23.2 --model /path/to/at2-full
 ```
 
 What the script does:
@@ -42,9 +54,8 @@ What the script does:
 ### macOS arm64
 
 This was built and verified on Apple silicon with ONNX Runtime 1.23.2: arc-at2, arc-serve and Python all ran from
-the staged folder. The binaries are ad-hoc signed, not notarised. Gatekeeper may quarantine a downloaded copy; clear
-it with `xattr -dr com.apple.quarantine arc-transcriber-v2-*`, or sign and notarise with your Developer ID before you
-publish.
+the staged folder. The binaries are ad-hoc signed, not notarised. To
+publish your own copy, sign and notarise it with your Developer ID.
 
 ### Linux x86_64 (and aarch64)
 
@@ -52,8 +63,7 @@ Run the same script on the target platform: a glibc distribution such as Debian 
 `make`, `curl` and `patchelf` (`apt install build-essential curl patchelf`). It downloads
 `onnxruntime-linux-x64-1.23.2.tgz` (or `-aarch64-`). Without `patchelf`, the binaries keep the build's absolute
 ONNX Runtime rpath; set `LD_LIBRARY_PATH=<bundle>/lib`. For the widest compatibility, build on the oldest glibc you
-support. The Linux build has not been run as part of
-this change.
+support. The Linux release script has not been tested yet; building from source on Linux has.
 
 ## Publish (by hand)
 

@@ -1,8 +1,8 @@
-# Arc Transcriber v2 for developers
+# Developer guide: 1step Arc Mini, Full and Large
 
-Arc Transcriber v2 is one model for live English transcripts. Each transcript comes with inline tags (entities,
+1step Arc models give live English transcripts. Each transcript comes with inline tags (entities,
 numbers, contacts, toxicity, claims), utterance heads (intent, dialogue act, emotion, topic, voice and style), sound
-events, names linked to your own list, and an optional Hindi line. It runs natively through **libarc** (C11) and
+events, names linked to your own list, and an optional Hindi line. They run natively through **libarc** (C11) and
 ONNX Runtime. Docker is optional (see [docker.md](docker.md)).
 
 | page | |
@@ -11,7 +11,7 @@ ONNX Runtime. Docker is optional (see [docker.md](docker.md)).
 | [tags.md](tags.md) | the tag catalogue: every head, its labels, an example, what the confidences mean |
 | [api-c.md](api-c.md) | C API reference: `arc_at2_*`, the load config, errors, versions, thread safety |
 | [api-python.md](api-python.md) | Python binding reference (`import arc_at2`) |
-| [prebuilt.md](prebuilt.md) | prebuilt binaries (macOS arm64, Linux x86_64) and how they are made |
+| [prebuilt.md](prebuilt.md) | prebuilt binaries for macOS (Apple silicon), and how to build one for Linux |
 | [docker.md](docker.md) | Optional: Docker |
 
 ## Models
@@ -19,36 +19,46 @@ ONNX Runtime. Docker is optional (see [docker.md](docker.md)).
 Three models share this layout and this API (`arc_at2_open` / `arc_at2_transcribe` / `arc_at2_stream_*`, Python
 `arc_at2.Model`). They are published in the gated Hugging Face repo
 [WhissleAI/arc-transcriber](https://huggingface.co/WhissleAI/arc-transcriber) (accept the terms once, then `hf auth login`
-or `HF_TOKEN`); `scripts/fetch_model.sh NAME` downloads and checks one into `~/.cache/arc/NAME`.
+or `HF_TOKEN`); `scripts/fetch_model.sh NAME` downloads and checks one into `~/.cache/arc/NAME`. With
+`ARC_AUTO_FETCH=1`, the command-line tools and the server fetch a missing model on first use.
 
 | registry name | model | folder on Hugging Face | size | ASR runs on | extras |
 |---|---|---|---|---|---|
 | `at2-large` | 1step Arc Large (v2.1, int8) | `large/` | 1.6 GB | ONNX Runtime | names linker, Hindi line, calibrated scores |
 | `at2-full` | 1step Arc Full | `full/` | 0.67 GB | ONNX Runtime | names linker; calibrated scores from model version 2.1.0 (needs libarc 1.8.0) |
-| `at2-mini` | 1step Arc Mini | `mini/` | 0.73 GB (0.18 GB without `hindi/`) | libarc's own C (no ONNX Runtime) | Hindi line (ONNX Runtime) |
+| `at2-mini` | 1step Arc Mini | `mini/` | 0.73 GB, of which 0.58 GB is `hindi/` (optional: you can delete that folder) | libarc's own C (no ONNX Runtime) | Hindi line (ONNX Runtime) |
 
-1step Arc Mini's `asr/` is a Moonshine transcript model (`asr/config.json` format `arc-at2-asr-moonshine`): a libarc
-built without ONNX Runtime transcribes, streams and tags with it. Its streams cut utterances at pauses (Arc's energy
-segmenter) and send `FINAL` per utterance with `PARTIAL` updates about every `live_every_s`; the lookahead setting does
-not apply. It ships no names linker (`set_names` is a state error), and the default components leave the linker out.
-`at2-v2-int8` (Arc Transcriber v2.0, Dropbox links) stays in `models/` for existing installs.
+**1step Arc Mini differs in three ways.** Its speech model runs in libarc itself, so a build without ONNX Runtime can transcribe,
+stream and tag. Its streams cut utterances at pauses and send `partial` updates about every second, so the lookahead setting
+does not apply. It has no names linker: `set_names` returns a state error.
+
+**Lookahead** sets how much audio the recogniser waits for before each step. A shorter one answers sooner, costs more compute and
+makes more mistakes.
+
+| setting | chunks | in |
+|---|---|---|
+| `70,1` | 160 ms | Full, Large |
+| `70,6` | 560 ms | Full, Large; the default for streams |
+| `70,13` | 1.12 s | Full; its default for whole files |
+
+`at2-v2-int8` is the older v2.0 model. It needs no account to download, and `scripts/demo.sh` uses it by default.
 
 ## Install (native)
 
 You need a model bundle, which is a folder with `asr/`, `tags/` and (optionally) `hindi/`, for example
-`at2-large`. Below it is called `MODEL`.
+`at2-full`. Below it is called `MODEL`: a folder, or in Python and the command-line tools also a registry name.
 
 **Option A: prebuilt.** Unpack `arc-transcriber-v2-<version>-<platform>.tar.gz` (see [prebuilt.md](prebuilt.md)).
-ONNX Runtime is inside, and nothing else is needed:
+ONNX Runtime is inside, and nothing else is needed. The download is for macOS on Apple silicon:
 
 ```bash
-bin/arc-at2 MODEL clip.wav                    # transcript, tags, names
+bin/arc-at2 MODEL clip.wav                    # transcript, tags
 PYTHONPATH=python python -c "import arc_at2; print(arc_at2.Model('MODEL').tag_text('call Jabari Smith').utterance.tags)"
 ```
 
-**Option B: from source.** Use a C compiler, `make`, and the official ONNX Runtime release for your platform
-(`onnxruntime-osx-arm64-1.23.2` or `onnxruntime-linux-x64-1.23.2` from github.com/microsoft/onnxruntime). Leave out
-ONNX Runtime if you only tag typed text.
+**Option B: from source.** Use a C compiler, `make`, and ONNX Runtime: `brew install onnxruntime` on macOS
+(then `ARC_ORT=$(brew --prefix onnxruntime)`), or an unpacked [release](https://github.com/microsoft/onnxruntime/releases)
+such as `onnxruntime-linux-x64-1.23.2`. You can leave it out for 1step Arc Mini without Hindi, or if you only tag typed text.
 
 ```bash
 make -C c ARC_ORT=/path/to/onnxruntime                 # c/build/nft2/: libarc.a, arc-at2, arc-at2-stream, tests
@@ -57,8 +67,8 @@ make -C c test ARC_ORT=/path/to/onnxruntime AT2=MODEL  # unit tests + load-confi
 pip install -e bindings/python                         # import arc_at2 (numpy only), finds c/build/nft2/libarc.*
 ```
 
-Without `ARC_ORT`, everything builds into `c/build/` with no dependency beyond libc. That build tags text and
-another recogniser's words, but has no audio.
+Without `ARC_ORT`, everything builds into `c/build/` with no dependency beyond libc. That build runs 1step Arc Mini on audio
+(transcript, tags, streams; no Hindi). With Full and Large it tags text and another recogniser's words, but has no audio.
 
 ## Pick your use case
 
@@ -181,8 +191,9 @@ arc_at2_stream_finish(s);            /* end of audio: the last FINAL */
 arc_at2_stream_close(s);
 ```
 
-Each `arc_at2` has one stream. For several live sessions, open one model per session or per thread: mmapped weights
-are shared by the OS. See [thread safety](api-c.md#thread-safety).
+Each `arc_at2` has one stream. For several live sessions, open one model per session or per thread, and plan memory for
+each. The tag layer and linker are memory-mapped and shared; ONNX Runtime loads its own copy of the speech model (Full, Large) and
+of Hindi every time, about 0.4 GB per open model for Full. See [thread safety](api-c.md#thread-safety).
 
 ### Command line
 

@@ -15,7 +15,7 @@ Reads only the checkpoint's state dicts and metadata (torch.load); no model code
                          size, link decisions checked identical on the reference set)
     tokenizer.model      the ASR SentencePiece model (words are re-tokenised one at a time for the word channel)
 
-Weights are not in git; see c/README.md for the folder layout. Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0.
+Weights are not in git; see c/docs/at2_internals.md for the folder layout. Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0.
 """
 import argparse, hashlib, json, os, struct, tarfile
 

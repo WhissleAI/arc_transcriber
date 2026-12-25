@@ -1,15 +1,15 @@
 # Optional: Docker
 
-Nothing in Arc Transcriber v2 needs Docker. The C library, the command-line tools, `arc-serve` and the Python binding
+Nothing here needs Docker. The C library, the command-line tools, `arc-serve` and the Python binding
 build and run natively ([README.md](README.md#install-native)), or come prebuilt ([prebuilt.md](prebuilt.md)). Use a
 container only if your deployment wants one.
 
 - **The images in `deploy/`** (`Dockerfile`, `Dockerfile.combined`, `Dockerfile.cuda`) are the hosted-service
   images described in [deploy/README.md](../../deploy/README.md). `deploy/Dockerfile` builds libarc without ONNX
-  Runtime, so it serves Arc Mini (v1), not v2's audio path.
-- **v2 in a container.** `arc-serve` built with ONNX Runtime serves v2 from a model folder (routes and fields in
-  [deploy/README.md](../../deploy/README.md#arc-transcriber-v2)). The simplest image copies the Linux prebuilt
-  tarball into a glibc base and mounts the model. This is a sketch, not a file in the repo:
+  Runtime and is set up for Arc v1 Mini.
+- **1step Arc in a container.** `arc-serve` built with ONNX Runtime serves a 1step Arc model from a model folder (routes and fields in
+  [deploy/README.md](../../deploy/README.md#1step-arc-models)). The simplest image copies a Linux
+  tarball that you built with [`release/build_release.sh`](prebuilt.md#build-one-yourself) into a glibc base and mounts the model. This is a sketch, not a file in the repo:
 
   ```dockerfile
   FROM debian:bookworm-slim
@@ -19,7 +19,7 @@ container only if your deployment wants one.
   ```
 
   ```bash
-  docker run -p 8080:8080 -v /path/to/at2-v2-int8:/model:ro arc-v2
+  docker run -p 8080:8080 -v /path/to/at2-full:/model:ro arc-v2
   ```
 
 The container adds nothing to the model: it gives the same output as the native binary on the same folder.

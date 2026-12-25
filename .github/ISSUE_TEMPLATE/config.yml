@@ -1,7 +1,7 @@
 blank_issues_enabled: true
 contact_links:
   - name: Model weights and model card
-    url: https://huggingface.co/WhissleAI/arc-v1.1
+    url: https://huggingface.co/WhissleAI/arc-transcriber
     about: Weights, evaluation results and the full model card live on Hugging Face.
   - name: Commercial licence
     url: https://whissle.ai

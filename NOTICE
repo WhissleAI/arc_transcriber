@@ -3,7 +3,9 @@ Copyright (c) 2026 Whissle Inc. Licensed under the Creative Commons Attribution-
 International License (CC BY-NC 4.0) and the Whissle terms in LICENSE (reserved rights, outputs, trademarks,
 contributions); commercial use requires a separate written licence from Whissle Inc. (ksingla@whissle.ai, https://whissle.ai).
 
-This repository holds code only. The model weights are downloaded at run time from https://huggingface.co/WhissleAI/arc-v1.1:
+This repository holds code only. The 1step Arc models (https://huggingface.co/WhissleAI/arc-transcriber, folders mini/, full/ and
+large/) carry their own notices in the model repository. The Arc v1 weights are downloaded at run time from the same repository
+at revision v1.2.0 (formerly named WhissleAI/arc-v1.1):
 Arc weights under CC BY-NC 4.0, and modified versions of the Moonshine Streaming tiny speech model by Useful Sensors, Inc.
 (dba Moonshine AI) (https://huggingface.co/moonshine-ai/moonshine-streaming-tiny, https://github.com/moonshine-ai/moonshine)
 under the MIT License (licence and copyright notice retained in the model repository's mini/moonshine-streaming-tiny/LICENSE and

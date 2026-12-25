@@ -1,6 +1,6 @@
-# libarc reference
+# libarc reference (Arc v1 and Arc Transcriber Space)
 
-Details behind [c/README.md](../c/README.md): how the C port was checked, the Arc Transcriber Space API, the n-gram
+Details behind the [previous-generation calls](../c/docs/v1.md): how the C port was checked, the Arc Transcriber Space API, the n-gram
 LM, and what is not ported yet.
 
 ## How Arc Mini was checked
@@ -23,7 +23,7 @@ Every part of libarc is compared with the matching part of `arc_audio`.
 | output tidying | `arc_tidy.c` | 98/98 |
 | speakers (slot machine, TrackBank diarization, roles) | `arc_speaker.c` | 16/16 unit checks; server parity |
 
-- **Golden parity**: `make -C c parity MINI=/path/arc-v1.1/mini` checks `tests/golden/mini.json`. Transcript, inline
+- **Golden parity**: `make -C c parity MINI=/path/arc-v1/mini` checks `tests/golden/mini.json`. Transcript, inline
   tags, linked names and number values are identical; probabilities are within tolerance. Passes on x86-64 and arm64.
 - **Names, numbers and word times**: `tools/dump_names.py` (arc_audio) vs `build/arc-transcribe --json`, compared by
   `tools/compare_names.py`: 609 clip runs, 8,744 words, 756 names, 443 numbers, 0 differences. Clips cover the example,

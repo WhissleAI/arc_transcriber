@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build and install libarc (Arc Mini in C: library, header, arc-transcribe, arc-stream) on a Raspberry Pi, tuned for
-# the board, and fetch the model. Run it from a clone of the repo, on the Pi (64-bit Raspberry Pi OS, Ubuntu, or
+# the board, and fetch the model (Arc v1 Mini, revision v1.2.0). Run it from a clone of the repo, on the Pi (64-bit Raspberry Pi OS, Ubuntu, or
 # another aarch64 Linux with apt):
 #
 #   git clone https://github.com/WhissleAI/arc_transcriber && cd arc_transcriber
@@ -8,7 +8,7 @@
 #
 # Environment: PREFIX (default ~/.local), MODELS (default $PREFIX/share/arc), CPU (override the detected -mcpu:
 # cortex-a76, cortex-a72, native, or "" for portable). The model repo is gated: accept its terms on
-# https://huggingface.co/WhissleAI/arc-v1.1 and log in (`hf auth login`, or export HF_TOKEN) first.
+# https://huggingface.co/WhissleAI/arc-transcriber and log in (`hf auth login`, or export HF_TOKEN) first.
 # Flags: --no-test, --no-model.
 set -eu
 test=1 model=1
@@ -60,11 +60,11 @@ if [ $model = 1 ]; then
   if [ -f "$MODELS/mini/config.json" ]; then
     echo "model: $MODELS/mini (already there)"
   elif command -v hf >/dev/null 2>&1; then
-    hf download WhissleAI/arc-v1.1 --include "mini/*" --include LICENSE --include NOTICE --local-dir "$MODELS" >/dev/null
+    hf download WhissleAI/arc-transcriber --revision v1.2.0 --include "mini/*" --include LICENSE --include NOTICE --local-dir "$MODELS" >/dev/null
     echo "model: $MODELS/mini"
   else
     echo "model: install the Hugging Face CLI (pip install -U huggingface_hub), log in, then run:"
-    echo "  hf download WhissleAI/arc-v1.1 --include 'mini/*' --include LICENSE --include NOTICE --local-dir $MODELS"
+    echo "  hf download WhissleAI/arc-transcriber --revision v1.2.0 --include 'mini/*' --include LICENSE --include NOTICE --local-dir $MODELS"
   fi
   [ $test = 1 ] && [ -f "$MODELS/mini/config.json" ] && "$c/build/test_stream" "$MODELS/mini" "$here/../examples/example_synth.wav"
 fi

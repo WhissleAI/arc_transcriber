@@ -3,11 +3,11 @@
  *
  * One model for the transcript with inline tags (names, numbers, contacts) and word times, names linked to a list,
  * numbers with values, utterance-level tags (device-directed, intent, dialogue act), sound events and per-frame speech
- * activity. Reads the release folder as published (WhissleAI/arc-v1.1, mini/ at v1.2.0, the same weights as v1.1.1;
+ * activity. Reads the release folder as published (WhissleAI/arc-transcriber, mini/ at revision v1.2.0, the same weights as v1.1.1;
  * edge/ at v1.1.0): config.json, tags.json, model.q4.safetensors, heads.safetensors and moonshine-streaming-tiny/.
  * Verified against arc_audio 1.2.0 (see README.md).
  *
- *   arc_engine* e = arc_create("arc-v1.1/mini", 4, err, sizeof err);
+ *   arc_engine* e = arc_create("arc-v1/mini", 4, err, sizeof err);
  *   arc_result* r = arc_transcribe(e, pcm, n, NULL);          // 16 kHz mono float
  *   for (int i = 0; i < r->n_utts; ++i) puts(r->utts[i].text);
  *   arc_result_free(r);
@@ -675,7 +675,7 @@ arc_result* arc_at2_tag_text(arc_at2* m, const char* text, const arc_options* op
  * speaker-change heads run without that branch and are weaker; arc_at2_transcribe and streams use it. (1.8.0) */
 arc_result* arc_at2_tag_words(arc_at2* m, const float* H, int T, const arc_ext_word* words, int n, const arc_options* opt);
 
-/* One v2 head's read-out for an utterance (heads and labels: c/README.md "Arc Transcriber v2 tags"). */
+/* One v2 head's read-out for an utterance (heads and labels: docs/v2/tags.md). */
 typedef struct {
   const char* head;     /* "ent", "intent2", "emo", "events", ... */
   const char* kind;     /* "word", "wbin", "cls", "soft", "soft_mb", "mbin", "bin", "reg", "frame", "sec", "fbin" */

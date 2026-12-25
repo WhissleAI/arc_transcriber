@@ -4,7 +4,7 @@
 #
 #   deploy/conformance/run.sh MINI_DIR [--python PY] [--skip-reference] [--combined ARCTAG_REPO TAGGER_MODEL_DIR] [--no-docker]
 #
-# MINI_DIR: the Arc Mini folder (WhissleAI/arc-v1.1 mini/). PY: an interpreter with arc_audio's dependencies (torch,
+# MINI_DIR: the Arc Mini folder (WhissleAI/arc-transcriber at revision v1.2.0, mini/). PY: an interpreter with arc_audio's dependencies (torch,
 # transformers, ...) for the reference run. Builds run under nice -n 19 with make -j2.
 # Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0 with the Whissle terms; see LICENSE.
 set -euo pipefail

@@ -1,4 +1,7 @@
-# Arc Mini on a Raspberry Pi
+# Arc Mini (v1) on a Raspberry Pi
+
+> This guide uses the [previous generation](../docs/V1.md) of Arc Mini, the one measured on a Pi below. 1step Arc Mini has not been
+> measured on a Pi yet.
 
 Arc Mini through libarc ([`c/`](../c/README.md)) on a Raspberry Pi 4 or 5 (64-bit Raspberry Pi OS or Ubuntu): one
 header, a static library, no Python. Offline files and live streams (Arc's transcript, heads only, or another
@@ -12,14 +15,14 @@ raspberry-pi/install.sh        # tuned build, unit tests, install to ~/.local, f
 ```
 
 By hand: `make -C c PI=5` (`PI=4` for a Pi 4), then
-`hf download WhissleAI/arc-v1.1 --include "mini/*" --local-dir models` (gated: accept the terms on Hugging Face and
+`hf download WhissleAI/arc-transcriber --revision v1.2.0 --include "mini/*" --local-dir arc-v1` (gated: accept the terms on Hugging Face and
 log in first). Cross-compile from x86-64: `make -C c CC=aarch64-linux-gnu-gcc CPU=cortex-a76`.
 
 ## Use
 
 ```c
 #include "arc.h"
-arc_engine* e = arc_create_ex("arc-v1.1/mini", 2, ARC_NO_DECODER, err, sizeof err);   /* heads only */
+arc_engine* e = arc_create_ex("arc-v1/mini", 2, ARC_NO_DECODER, err, sizeof err);   /* heads only */
 arc_stream_config c = {.mode = ARC_STREAM_HEADS, .domain = "assistant", .on_output = on_output, .events = 1};
 arc_stream* s = arc_stream_open(e, &c);
 arc_stream_push(s, pcm, n);          /* 16 kHz mono float, as it arrives */
@@ -29,10 +32,10 @@ arc_stream_finish(s); arc_stream_close(s); arc_destroy(e);
 | example | does |
 |---|---|
 | [`examples/hello.c`](examples/hello.c) | transcribes a WAV |
-| [`examples/stream.c`](examples/stream.c) | streams from stdin: `arecord -q -f S16_LE -r 16000 -c 1 -t raw \| ./stream arc-v1.1/mini --heads` |
+| [`examples/stream.c`](examples/stream.c) | streams from stdin: `arecord -q -f S16_LE -r 16000 -c 1 -t raw \| ./stream arc-v1/mini --heads` |
 
 Build either with `cc X.c -I c/include c/build/libarc.a -lm -pthread`. Modes and records:
-[c/README.md](../c/README.md#streaming-arc_stream). `bench.sh` reproduces the table below.
+[libarc v1 calls](../c/docs/v1.md#streaming-arc_stream). `bench.sh` reproduces the table below.
 
 ## Measured on a Raspberry Pi 5
 

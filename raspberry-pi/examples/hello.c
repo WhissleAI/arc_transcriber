@@ -1,7 +1,7 @@
 /* Transcribe a WAV (16 kHz mono, 16-bit) with Arc Mini: the transcript with inline tags, the utterance tags and
  * the sound events.
  *   cc hello.c -I../../c/include ../../c/build/libarc.a -lm -pthread -o hello
- *   ./hello arc-v1.1/mini clip.wav
+ *   ./hello arc-v1/mini clip.wav
  * Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see LICENSE. */
 #include <stdint.h>
 #include <stdio.h>

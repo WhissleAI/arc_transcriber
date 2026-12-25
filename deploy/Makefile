@@ -2,7 +2,7 @@
 #   make -C deploy                                  -> deploy/build/arc-serve           (transcriber)
 #   make -C deploy ARCTAG=/path/to/arc-tagger-c     -> deploy/build/arc-serve-combined  (transcriber + Arc Tagger, native backend)
 #   make -C deploy ARC_ORT=/path/to/onnxruntime     -> also Arc Transcriber v2 (libarc's ONNX Runtime build; its include/ and lib/)
-#   make -C deploy run MODEL=/path/arc-v1.1/mini
+#   make -C deploy run MODEL=/path/arc-v1/mini
 # Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0 with the Whissle terms; see LICENSE.
 CC ?= cc
 CFLAGS ?= -O2

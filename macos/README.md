@@ -1,4 +1,7 @@
-# Arc with the OS speech recogniser (macOS, Android)
+# Arc v1 with the OS speech recogniser (macOS, Android)
+
+> This uses the [previous generation](../docs/V1.md) of Arc Mini, weights at revision `v1.2.0`. With 1step Arc models, send the
+> recogniser's words to `arc_at2_tag_words` instead ([C API](../docs/v2/api-c.md#calls)).
 
 [`arc_speech.swift`](arc_speech.swift) pairs Apple's on-device `SpeechAnalyzer` / `SpeechTranscriber` (macOS 26) with
 an Arc stream in `ARC_STREAM_EXTERNAL` mode. Arc runs heads-only through the C API; Apple's words go in with their
@@ -6,7 +9,7 @@ audio times; Arc's utterances come out with the words, the read-out (device-dire
 
 ```bash
 macos/build.sh                                         # libarc + build/arc-speech
-macos/build/arc-speech arc-v1.1/mini clip.wav [...]    # fed at real time from the file; nothing is played
+macos/build/arc-speech arc-v1/mini clip.wav [...]    # fed at real time from the file; nothing is played
 ```
 
 - When Arc's segmenter closes an utterance (`ARC_OUT_ENDPOINT`), the tool asks the transcriber to finalise up to there.

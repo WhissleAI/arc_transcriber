@@ -12,7 +12,7 @@ The C source of the hosted service. Usage, routes and configuration: [deploy/REA
 ```bash
 make -C deploy -j2                              # deploy/build/arc-serve
 make -C deploy -j2 ARCTAG=/path/to/arc-tagger-c  # deploy/build/arc-serve-combined (with Arc Tagger)
-deploy/build/arc-serve --port 8080 --model /path/to/arc-v1.1/mini
+deploy/build/arc-serve --port 8080 --model /path/to/arc-v1/mini
 ```
 
 JSON parsing uses the bundled cJSON in `deploy/third_party/cjson` (MIT).
