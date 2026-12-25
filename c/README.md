@@ -1,6 +1,8 @@
 # libarc
 
-Arc in C: one header, [`include/arc.h`](include/arc.h), and one library. Version 1.8.1, ABI 2.
+Arc in C: one header, [`include/arc.h`](include/arc.h), and one library. Version 1.8.2, ABI 2
+(`ARC_VERSION`, `ARC_ABI_VERSION`). To check that the library you run matches the header you compiled with, compare them with
+`arc_version()` and `arc_abi_version()`.
 
 | you have | use | read |
 |---|---|---|

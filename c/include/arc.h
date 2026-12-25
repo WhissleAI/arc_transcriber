@@ -5,7 +5,7 @@
  * numbers with values, utterance-level tags (device-directed, intent, dialogue act), sound events and per-frame speech
  * activity. Reads the release folder as published (WhissleAI/arc-transcriber, mini/ at revision v1.2.0, the same weights as v1.1.1;
  * edge/ at v1.1.0): config.json, tags.json, model.q4.safetensors, heads.safetensors and moonshine-streaming-tiny/.
- * Verified against arc_audio 1.2.0 (see README.md).
+ * Verified against arc_audio 1.2.0 (see c/docs/v1.md).
  *
  *   arc_engine* e = arc_create("arc-v1/mini", 4, err, sizeof err);
  *   arc_result* r = arc_transcribe(e, pcm, n, NULL);          // 16 kHz mono float
@@ -30,7 +30,7 @@ extern "C" {
  * counts); new functions alone do not change it. A binding generated from this header should compare it with
  * arc_abi_version() of the library it loads. ARC_VERSION is for people (logs). */
 #define ARC_ABI_VERSION 2
-#define ARC_VERSION "1.8.1"
+#define ARC_VERSION "1.8.2"
 int arc_abi_version(void);
 const char* arc_version(void);
 

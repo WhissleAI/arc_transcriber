@@ -6,18 +6,18 @@ The [latest release](https://github.com/WhissleAI/arc_transcriber/releases/lates
 There is no Linux download yet: [build one yourself](#build-one-yourself).
 
 ```bash
-gh release download v2-libarc-1.8.1 -R WhissleAI/arc_transcriber      # or use the release page
-shasum -a 256 -c arc-transcriber-v2-1.8.1-macos-arm64.tar.gz.sha256
-tar -xzf arc-transcriber-v2-1.8.1-macos-arm64.tar.gz
-xattr -dr com.apple.quarantine arc-transcriber-v2-1.8.1-macos-arm64   # signed ad hoc, not notarised
-arc-transcriber-v2-1.8.1-macos-arm64/bin/arc-at2 /path/to/at2-full clip.wav
+gh release download v2-libarc-1.8.2 -R WhissleAI/arc_transcriber      # or use the release page
+shasum -a 256 -c arc-transcriber-v2-1.8.2-macos-arm64.tar.gz.sha256
+tar -xzf arc-transcriber-v2-1.8.2-macos-arm64.tar.gz
+xattr -dr com.apple.quarantine arc-transcriber-v2-1.8.2-macos-arm64   # signed ad hoc, not notarised
+arc-transcriber-v2-1.8.2-macos-arm64/bin/arc-at2 /path/to/at2-full clip.wav
 ```
 
 The tarball has no model weights. `scripts/fetch_model.sh` in this repository gets them, and the binaries take the model folder
 as their first argument (`--model` for arc-serve).
 
 ```
-arc-transcriber-v2-1.8.1-macos-arm64/
+arc-transcriber-v2-1.8.2-macos-arm64/
   bin/arc-at2, bin/arc-at2-stream, bin/arc-serve     find lib/ relative to themselves (rpath @executable_path/../lib, $ORIGIN/../lib)
   lib/libarc.a, lib/libarc.dylib (.so)               the C API; libarc.dylib finds ONNX Runtime beside it
   lib/libonnxruntime.*                               ONNX Runtime (official build, MIT)
@@ -68,8 +68,8 @@ support. The Linux release script has not been tested yet; building from source 
 ## Publish (by hand)
 
 ```bash
-gh release create v2-libarc-1.8.1 --draft --title "Arc Transcriber v2, libarc 1.8.1" \
-    dist/arc-transcriber-v2-1.8.1-macos-arm64.tar.gz dist/arc-transcriber-v2-1.8.1-macos-arm64.tar.gz.sha256
+gh release create v2-libarc-1.8.2 --draft --title "Arc Transcriber v2, libarc 1.8.2" \
+    dist/arc-transcriber-v2-1.8.2-macos-arm64.tar.gz dist/arc-transcriber-v2-1.8.2-macos-arm64.tar.gz.sha256
 ```
 
 Add the Linux tarball from a Linux run to the same draft, check the notes, then publish.
