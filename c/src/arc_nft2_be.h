@@ -10,6 +10,8 @@
 
 #include "arc_base.h"
 
+#define ARC_NFT2_MAX_EARLY 4
+
 /* encoder_onnx/config.json, the shapes both sides agree on */
 typedef struct {
   int n_layers, d_model, n_mels;
@@ -22,6 +24,10 @@ typedef struct {
   /* the graphs in onnx_dir; empty = "encoder.onnx" / "encoder_first.onnx" (nft2). Arc Transcriber v2 keeps one graph
    * pair per lookahead (encoder_70_1.onnx, encoder_first_70_1.onnx, ...) over one shared encoder.weights. */
   char graph[64], first_graph[64];
+  /* early encoder layers (1step Arc Full, config.json "early_layers"): outputs [1, T, d_model] the graphs themselves
+   * have, returned with every chunk next to the last layer's. 0 = none. Not combined with `tap`. */
+  int n_early;
+  char early[ARC_NFT2_MAX_EARLY][64];
 } arc_nft2_dims;
 
 typedef struct arc_nft2_be arc_nft2_be;
@@ -38,7 +44,8 @@ arc_nft2_cache* arc_nft2_be_cache_new(arc_nft2_be* b);
 void arc_nft2_be_cache_free(arc_nft2_cache* c);
 /* One streaming chunk: x [n, n_mels] mel frames, time-major (chunk 0: the first `first` frames with first = 1; later:
  * the pre cached frames then the new ones). Writes *k encoder frames to out [k, d_model] and, when the backend was
- * opened with a tap, the tap's frames to tap [k, d_model] (may be NULL); at most cap frames. Updates the caches. */
+ * opened with a tap, the tap's frames to tap [k, d_model] (may be NULL); with dims.n_early, tap is [k, n_early *
+ * d_model]: the layers' rows of one frame side by side. At most cap frames. Updates the caches. */
 int arc_nft2_be_chunk(arc_nft2_be* b, arc_nft2_cache* c, int first, const float* x, int n, float* out, float* tap,
                       int cap, int* k);
 

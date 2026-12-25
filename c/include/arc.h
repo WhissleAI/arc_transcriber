@@ -30,7 +30,7 @@ extern "C" {
  * counts); new functions alone do not change it. A binding generated from this header should compare it with
  * arc_abi_version() of the library it loads. ARC_VERSION is for people (logs). */
 #define ARC_ABI_VERSION 2
-#define ARC_VERSION "1.6.0"
+#define ARC_VERSION "1.8.1"
 int arc_abi_version(void);
 const char* arc_version(void);
 
@@ -356,6 +356,10 @@ int arc_version_compare(const char* a, const char* b);
  * decoder and its tokenizer (less memory, faster load): arc_transcribe and arc_score then fail, and streams run in
  * ARC_STREAM_HEADS or ARC_STREAM_EXTERNAL mode. */
 #define ARC_NO_DECODER 1
+/* ARC_TRANSCRIPT_ONLY: the transcript model alone (config.json "transcription" / "alignment" + the Moonshine folder), no
+ * trunk or heads: arc_transcribe gives text and word times; trunk / events / names / numbers options are ignored. The
+ * ASR of a 1step Arc Mini v2-layout folder (asr/, opened by arc_at2_open) is such an engine. (1.7.0) */
+#define ARC_TRANSCRIPT_ONLY 2
 arc_engine* arc_create_ex(const char* dir, int threads, int flags, char* err, size_t err_len);
 /* 1 when the engine has the transcript decoder (not created with ARC_NO_DECODER) */
 int arc_has_decoder(const arc_engine* e);
@@ -453,6 +457,14 @@ int arc_stream_words(arc_stream* s, const arc_ext_word* w, int n, int final);
 int arc_stream_covered(arc_stream* s, float t);
 /* EXTERNAL: a recogniser's text without times (split on spaces), as arc_stream_words with start = -1. */
 int arc_stream_text(arc_stream* s, const char* text, int final);
+/* The Moonshine encoder's 20 ms states of pcm[n] (padded to at least 0.2 s), [T, 320] row-major, malloc'd (free with
+ * arc_free_floats); NULL on error. Thread safety as every arc_engine call. (1.7.0) */
+float* arc_encode_states(arc_engine* e, const float* pcm, size_t n, int* T);
+/* 1step Arc Mini's tag-layer input: the 20 ms states pooled 4x as [mean, max] = [T80, 640] at 80 ms (the last group
+ * averages / maxes only its real frames), malloc'd (arc_free_floats). Feed it to arc_at2_tag_words with an arc_at2
+ * opened on the same folder (ARC_AT2_TAGS). *D = 640. (1.7.0) */
+float* arc_encode_frames80(arc_engine* e, const float* pcm, size_t n, int* T80, int* D);
+void arc_free_floats(float* p);
 /* Close the open utterance now (push-to-talk released, an external end of speech): its FINAL comes without waiting
  * for the pause. */
 int arc_stream_end_turn(arc_stream* s);
@@ -658,7 +670,9 @@ int arc_at2_set_names(arc_at2* m, const arc_name_entry* names, int n);
 arc_result* arc_at2_transcribe(arc_at2* m, const float* pcm, size_t n, const arc_options* opt);
 /* Typed text (split on spaces): the text path (no audio heads). */
 arc_result* arc_at2_tag_text(arc_at2* m, const char* text, const arc_options* opt);
-/* Another recogniser's words with the v2 encoder frames H [T, 1024] (H NULL: words only). */
+/* Another recogniser's words with the v2 encoder frames H [T, 1024] (H NULL: words only). A 1step Arc Full that reads
+ * early encoder layers (tags.json "early") gets only the last layer here, so its sound-event, emotion, style and
+ * speaker-change heads run without that branch and are weaker; arc_at2_transcribe and streams use it. (1.8.0) */
 arc_result* arc_at2_tag_words(arc_at2* m, const float* H, int T, const arc_ext_word* words, int n, const arc_options* opt);
 
 /* One v2 head's read-out for an utterance (heads and labels: c/README.md "Arc Transcriber v2 tags"). */
@@ -735,6 +749,10 @@ const char* arc_utt_hindi(const arc_result* r, int i);
  * arc_at2_keep_trunk: keep the tag trunk's output rows in each result (arc_utt_trunk). */
 int arc_at2_set_hindi(arc_at2* m, int on, const arc_at2_hindi_config* c, char* err, size_t err_len);
 void arc_at2_keep_trunk(arc_at2* m, int on);
+/* The tag layer's word-channel pieces of words (each word tokenised alone), for a Hindi head run in the
+ * host; *pieces / *piece_word malloc'd (arc_free_ints). Returns the piece count, -1 on error. */
+int arc_at2_word_pieces(arc_at2* m, const char* const* words, int nw, int** pieces, int** piece_word, int* n_words);
+void arc_free_ints(int* p);
 /* Calibration (c/docs/at2_calibration.md): when the v2 folder holds calibration.json (or tags/calibration.json), every
  * result uses it: probabilities are temperature-scaled (arc_head.p, span and name p, arc_utt_word_tag_p), word tags need
  * their calibrated p at or above the head's threshold, heads the file switches off never fire (toxicity in the v2

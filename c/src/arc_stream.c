@@ -575,6 +575,10 @@ arc_stream* arc_stream_open(arc_engine* e, const arc_stream_config* c) {
     arc_seterr("arc_stream_open: bad arguments");
     return NULL;
   }
+  if (!e->trunk) {
+    arc_seterr("arc_stream_open: the engine has no trunk (ARC_TRANSCRIPT_ONLY); stream a 1step Arc Mini v2 folder with arc_at2_stream_open");
+    return NULL;
+  }
   if (c->mode == ARC_STREAM_FULL && !arc_has_decoder(e)) {
     arc_seterr("arc_stream_open: ARC_STREAM_FULL needs the decoder (the engine was created with ARC_NO_DECODER)");
     return NULL;

@@ -235,8 +235,9 @@ class Model:
         if hindi:
             if components is None:   # the defaults plus Hindi; the ASR too when it can load
                 comp = {"tags", "linker", "hindi"}
-                if d and lib.arc_nft2_backend() != b"none" and (Path(d) / "asr" / "config.json").exists():
-                    comp.add("asr")
+                ac = Path(d) / "asr" / "config.json" if d else None
+                if ac and ac.exists() and (lib.arc_nft2_backend() != b"none" or "arc-at2-asr-moonshine" in ac.read_text()):
+                    comp.add("asr")   # 1step Arc Mini's ASR is libarc C: no ONNX Runtime needed
             else:
                 comp.add("hindi")
         bad = comp - set(COMPONENTS)

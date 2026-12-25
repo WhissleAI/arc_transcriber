@@ -22,6 +22,7 @@ typedef struct {
   const arc_tensor* plain;    /* plain: the tensor itself */
   const arc_tensor *q, *sc, *zp;
   float* f32;                 /* dequantized / converted, owned; NULL until asked for */
+  int borrowed;               /* f32 points into the read-only file map (float32 tensor), not owned */
   float* scales;              /* aligned copy of the scales for in-place use */
 } entry;
 
@@ -148,7 +149,7 @@ void arc_store_close(arc_store* s) {
   if (!s) return;
   for (int i = 0; i < s->n; ++i) {
     arc_free(s->e[i].name);
-    arc_free(s->e[i].f32);
+    if (!s->e[i].borrowed) arc_free(s->e[i].f32);
     arc_free(s->e[i].scales);
   }
   arc_free(s->e);
@@ -223,6 +224,13 @@ static int dequant(arc_store* s, entry* e) {
 static int convert(entry* e) {
   const arc_tensor* t = e->plain;
   int64_t n = arc_numel(t);
+  /* an aligned float32 tensor is used in place (zero copy). Its pages belong to the shared file map, so
+   * every engine on the same file shares them instead of each holding its own copy (one engine per stream). */
+  if (t->dtype == ARC_F32 && n > 0 && ((uintptr_t)t->data & 3) == 0) {
+    e->f32 = (float*)(uintptr_t)t->data;
+    e->borrowed = 1;
+    return 0;
+  }
   float* out = arc_malloc(sizeof(float) * (size_t)(n ? n : 1));
   if (!out) return -1;
   const unsigned char* p = t->data;

@@ -2,7 +2,7 @@
 
 The header is `c/include/arc.h` (the section "Arc Transcriber v2"). Link `libarc.a`, or `libarc.dylib` / `libarc.so`
 built with `make -C c shared`. Audio needs a libarc built with ONNX Runtime (`make ARC_ORT=...`). Typed-text tagging
-needs only libc. This page covers libarc 1.6.0 (`ARC_VERSION`, ABI 2).
+needs only libc. This page covers libarc 1.8.1 (`ARC_VERSION`, ABI 2).
 
 ## Lifecycle
 
@@ -49,7 +49,7 @@ Always initialise the struct with `arc_at2_config_default`. Fields may be added 
 | `int arc_at2_model_info(const arc_at2* m, arc_at2_info* out)` | the folder, `MANIFEST.json` `name` / `model_version` (`"unknown"` when absent) / `min_libarc`, `ARC_VERSION`, the loaded components, `asr_on_first_use`, lookahead, `hindi_int8` (-1 when there is no Hindi), load mode, threads, heads (total / reported), and the ONNX Runtime backend (`"none"` without it) |
 | `int arc_at2_n_heads(const arc_at2* m)` | the model's tag heads (0 without the tag layer) |
 | `int arc_at2_head_desc(const arc_at2* m, int i, arc_at2_head_info* out)` | head i: `name`, `kind`, `n`, `labels`, `enabled` (reported), `computed` |
-| `const char* arc_version(void)`, `int arc_abi_version(void)` | `"1.6.0"`, 2 |
+| `const char* arc_version(void)`, `int arc_abi_version(void)` | `"1.8.1"`, 2 |
 | `int arc_version_compare(const char* a, const char* b)` | -1 / 0 / 1 for `"MAJOR.MINOR.PATCH"` |
 
 ## Calls
@@ -128,8 +128,8 @@ When the folder, or a blob, has `MANIFEST.json`, `arc_at2_open` reads `model_ver
 `min_libarc` is newer than `ARC_VERSION`, the open fails with `ARC_E_VERSION`:
 
 ```
-model at2-v2-int8 2.1.0 needs libarc >= 1.7.0, but this libarc is 1.6.0: update libarc (rebuild from a newer
-arc_transcriber, or a newer prebuilt release), or use a model bundle made for libarc 1.6.0
+model 1step Arc Full 2.1.0 needs libarc >= 1.8.0, but this libarc is 1.7.0: update libarc (rebuild from a newer
+arc_transcriber, or a newer prebuilt release), or use a model bundle made for libarc 1.7.0
 ```
 
 A manifest without the fields, or no manifest at all, loads as before (`model_version` `"unknown"`).

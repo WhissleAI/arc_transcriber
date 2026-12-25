@@ -7,10 +7,12 @@ A dependency-free C11 library (libc, libm, threads) that runs **Arc Mini** from 
   (device-directed, intent, act), speakers, sound events, per-frame probabilities.
 - Streaming in three modes: Arc's own transcript, heads only, or another recogniser's words.
 - **Arc Transcriber Space** (`nft2`) too, when built with ONNX Runtime (optional).
-- Not supported: Arc Transcriber (full, Parakeet backbone). See [docs/LIBARC.md](../docs/LIBARC.md#not-ported-yet).
+- **1step Arc Large, Full and Mini** (`arc_at2_*`, the folders `large/`, `full/` and `mini/` of `WhissleAI/arc-transcriber`):
+  see [docs/v2/README.md](../docs/v2/README.md#models). 1step Arc Mini runs without ONNX Runtime.
+- Not supported: the Arc v1 Arc Transcriber (full, Parakeet backbone). See [docs/LIBARC.md](../docs/LIBARC.md#not-ported-yet).
 - Checked against `arc_audio`: identical transcripts, tags, names and numbers on the golden clip and 609 clip runs.
 
-Library version 1.5.0, ABI 2 (`ARC_VERSION`, `ARC_ABI_VERSION`; compare with `arc_version()` / `arc_abi_version()`).
+Library version 1.8.1, ABI 2 (`ARC_VERSION`, `ARC_ABI_VERSION`; compare with `arc_version()` / `arc_abi_version()`).
 
 ## Build
 
@@ -165,7 +167,9 @@ name (person, team, organization, place, product, event, law, work, space kinds;
 pieces), piece embeddings + positions, 2 pre-norm transformer layers (d 512, 8 heads, GELU FF 2,048), LayerNorm, mean
 over each word's pieces. Trunk: `[CLS] + encoder frames (LayerNorm 1,024 -> 512, + sinusoid) + words (+ position)`,
 each with a type embedding, 4 pre-norm layers with full attention, LayerNorm. Heads are linear layers on CLS, on the
-word rows or on the frame rows (80 ms). Decoding (`arc_at2_tags_decode`):
+word rows or on the frame rows (80 ms). A 1step Arc Full trained with early-layer branches (`tags.json` `early`, libarc >= 1.8.0)
+also adds small residuals computed from encoder layers 2 and 5 to its sound-event, emotion, style and speaker-change logits
+([at2_contract.md](docs/at2_contract.md#early-encoder-layers-optional-1step-arc-full-with-early-layer-branches-libarc--180)). Decoding (`arc_at2_tags_decode`):
 
 | kind | read-out |
 |---|---|

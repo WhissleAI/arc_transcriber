@@ -1,7 +1,8 @@
 """ctypes declarations for the Arc Transcriber v2 part of libarc (c/include/arc.h, ABI 2). Internal: use arc_at2.Model.
 
-The struct layouts below mirror arc.h field for field; ARC_ABI_VERSION guards them (a library with another ABI is
-refused at load). Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see LICENSE.
+The struct layouts below mirror arc.h field for field, to the last field: libarc reads the caller's config structs whole,
+so a missing one makes it read whatever lies behind them. tests/test_struct_layout.py compares them with the header (part
+of make -C c test); ARC_ABI_VERSION only catches a library that says it has another ABI (refused at load). Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see LICENSE.
 """
 import ctypes as C
 import os
@@ -9,7 +10,7 @@ import sys
 from pathlib import Path
 
 ABI_VERSION = 2
-MIN_LIBARC = "1.6.0"   # arc_at2_open, arc_last_error_code, arc_at2_model_info
+MIN_LIBARC = "1.7.0"   # arc_at2_open, arc_last_error_code, arc_at2_model_info; 1step Arc Mini (Moonshine asr/)
 
 c_float_p = C.POINTER(C.c_float)
 c_char_pp = C.POINTER(C.c_char_p)
@@ -86,7 +87,7 @@ class arc_at2_config(C.Structure):
     _fields_ = [("components", C.c_int), ("heads", c_char_pp), ("n_heads", C.c_int), ("precision", C.c_int),
                 ("threads", C.c_int), ("lookahead", C.c_char_p), ("hindi_beam", C.c_int),
                 ("hindi_num_placeholders", C.c_int), ("load", C.c_int), ("blobs", C.POINTER(arc_at2_blob)),
-                ("n_blobs", C.c_int)]
+                ("n_blobs", C.c_int), ("calibration", C.c_int), ("abstain", C.c_int)]
 
 
 class arc_at2_info(C.Structure):
@@ -115,7 +116,9 @@ class arc_at2_stream_config(C.Structure):
     _fields_ = [("lookahead", C.c_char_p), ("endpoint_ms", C.c_int), ("max_utt_s", C.c_float), ("hindi", C.c_int),
                 ("hindi_beam", C.c_int), ("live_every_s", C.c_float), ("live_tags", C.c_int),
                 ("tags_every_ms", C.c_int), ("no_names", C.c_int), ("no_events", C.c_int), ("on_output", STREAM_FN),
-                ("user", C.c_void_p)]
+                ("user", C.c_void_p), ("raw_partial_tags", C.c_int), ("hold_margin", C.c_float),
+                ("hold_updates", C.c_int), ("commit_s", C.c_float), ("utt_min_words", C.c_int),
+                ("utt_pause_s", C.c_float), ("first_show", C.c_int)]
 
 
 # arc.h constants

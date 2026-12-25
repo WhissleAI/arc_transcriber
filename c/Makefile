@@ -101,6 +101,7 @@ test: $(addprefix $(B)/,$(UNIT))
 	$(B)/test_at2_hnum tests/data/hnum.jsonl
 	$(B)/test_at2_config $(AT2) $(if $(AT2),../examples/example_synth.wav)
 	$(B)/test_at2_live
+	@if command -v $(PY) >/dev/null 2>&1; then CC="$(CC)" $(PY) ../bindings/python/tests/test_struct_layout.py; else echo "SKIP test_struct_layout: no $(PY)"; fi
 
 # the release's golden check (needs the weights): make parity MINI=/path/arc-v1.1/mini [ARC=..] [PY=python]
 ARC ?= ..

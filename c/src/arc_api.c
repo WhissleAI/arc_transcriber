@@ -96,7 +96,7 @@ arc_engine* arc_create_ex(const char* dir, int threads, int flags, char* err, si
     snprintf(tp, sizeof tp, "%s/tokenizer.json", path);
     if (!(e->tok = arc_tok_load(tp))) goto fail;
   }
-  if (arc_engine_load_trunk(e, dir)) goto fail;   /* trunk, heads, ontology (arc_engine.c) */
+  if (!(flags & ARC_TRANSCRIPT_ONLY) && arc_engine_load_trunk(e, dir)) goto fail;   /* trunk, heads, ontology (arc_engine.c) */
   return e;
 fail:
   if (err && err_len) snprintf(err, err_len, "%s", arc_geterr());
@@ -715,7 +715,7 @@ arc_result* arc_transcribe(arc_engine* e, const float* pcm, size_t n, const arc_
     arc_hist_add(e, seg[i][0] / 10.0, (seg[i][1] + 1) / 10.0, u->text);
   }
   arc_free(seg);
-  if ((o.trunk || o.events || o.names || o.numbers) && arc_engine_run(e, pcm, n, &o, R)) {
+  if (e->trunk && (o.trunk || o.events || o.names || o.numbers) && arc_engine_run(e, pcm, n, &o, R)) {
     arc_result_free(arc_result_finish(R, 0, 0));
     return NULL;
   }
@@ -850,3 +850,46 @@ int arc_score(arc_engine* e, const float* pcm, size_t n, const char* const* text
   arc_free(sc);
   return rc;
 }
+
+/* ------------------------------------------------------------------ encoder states (1step Arc Mini tag layer) */
+
+/* The Moonshine encoder's 20 ms states of pcm[n] (padded to at least 0.2 s and cut to whole
+ * 5 ms frames, as arc_decode_segment encodes a segment), [T, ARC_MOON_D] row-major, malloc'd: free with
+ * arc_free_floats. The 1step Arc Mini v3 tag layer reads them pooled 4x (mean, max) as 640-d 80 ms frames. */
+float* arc_encode_states(arc_engine* e, const float* pcm, size_t n_in, int* T_out) {
+  if (!e || !e->moon || !pcm || !T_out) return NULL;
+  int n = n_in < 3200 ? 3200 : (int)n_in;
+  float* w = arc_calloc(sizeof(float) * (size_t)n);
+  if (!w) return NULL;
+  memcpy(w, pcm, sizeof(float) * n_in);
+  int nn = n / 80 * 80;
+  float* H = arc_moon_encode(e->moon, w, nn, T_out);
+  arc_free(w);
+  return H;
+}
+
+float* arc_encode_frames80(arc_engine* e, const float* pcm, size_t n, int* T80, int* D) {
+  int T = 0;
+  float* H = arc_encode_states(e, pcm, n, &T);
+  if (!H) return NULL;
+  const int d = ARC_MOON_D, n80 = (T + 3) / 4;
+  float* o = arc_malloc(sizeof(float) * (size_t)(n80 ? n80 : 1) * 2 * d);
+  if (!o) { arc_free(H); return NULL; }
+  for (int g = 0; g < n80; ++g) {
+    int a = 4 * g, b = a + 4 < T ? a + 4 : T;
+    float* mean = o + (size_t)g * 2 * d;
+    float* mx = mean + d;
+    for (int k = 0; k < d; ++k) { mean[k] = 0.f; mx[k] = -1e30f; }
+    for (int t = a; t < b; ++t) {
+      const float* h = H + (size_t)t * d;
+      for (int k = 0; k < d; ++k) { mean[k] += h[k]; if (h[k] > mx[k]) mx[k] = h[k]; }
+    }
+    for (int k = 0; k < d; ++k) mean[k] /= (float)(b - a);
+  }
+  arc_free(H);
+  if (T80) *T80 = n80;
+  if (D) *D = 2 * d;
+  return o;
+}
+
+void arc_free_floats(float* p) { arc_free(p); }

@@ -14,10 +14,29 @@ ONNX Runtime. Docker is optional (see [docker.md](docker.md)).
 | [prebuilt.md](prebuilt.md) | prebuilt binaries (macOS arm64, Linux x86_64) and how they are made |
 | [docker.md](docker.md) | Optional: Docker |
 
+## Models
+
+Three models share this layout and this API (`arc_at2_open` / `arc_at2_transcribe` / `arc_at2_stream_*`, Python
+`arc_at2.Model`). They are published in the gated Hugging Face repo
+[WhissleAI/arc-transcriber](https://huggingface.co/WhissleAI/arc-transcriber) (accept the terms once, then `hf auth login`
+or `HF_TOKEN`); `scripts/fetch_model.sh NAME` downloads and checks one into `~/.cache/arc/NAME`.
+
+| registry name | model | folder on Hugging Face | size | ASR runs on | extras |
+|---|---|---|---|---|---|
+| `at2-large` | 1step Arc Large (v2.1, int8) | `large/` | 1.6 GB | ONNX Runtime | names linker, Hindi line, calibrated scores |
+| `at2-full` | 1step Arc Full | `full/` | 0.67 GB | ONNX Runtime | names linker; calibrated scores from model version 2.1.0 (needs libarc 1.8.0) |
+| `at2-mini` | 1step Arc Mini | `mini/` | 0.73 GB (0.18 GB without `hindi/`) | libarc's own C (no ONNX Runtime) | Hindi line (ONNX Runtime) |
+
+1step Arc Mini's `asr/` is a Moonshine transcript model (`asr/config.json` format `arc-at2-asr-moonshine`): a libarc
+built without ONNX Runtime transcribes, streams and tags with it. Its streams cut utterances at pauses (Arc's energy
+segmenter) and send `FINAL` per utterance with `PARTIAL` updates about every `live_every_s`; the lookahead setting does
+not apply. It ships no names linker (`set_names` is a state error), and the default components leave the linker out.
+`at2-v2-int8` (Arc Transcriber v2.0, Dropbox links) stays in `models/` for existing installs.
+
 ## Install (native)
 
 You need a model bundle, which is a folder with `asr/`, `tags/` and (optionally) `hindi/`, for example
-`at2-v2-int8`. Below it is called `MODEL`.
+`at2-large`. Below it is called `MODEL`.
 
 **Option A: prebuilt.** Unpack `arc-transcriber-v2-<version>-<platform>.tar.gz` (see [prebuilt.md](prebuilt.md)).
 ONNX Runtime is inside, and nothing else is needed:

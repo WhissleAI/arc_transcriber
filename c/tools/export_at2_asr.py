@@ -2,7 +2,7 @@
 """Export the Arc Transcriber v2 ASR (a NeMo cache-aware streaming FastConformer RNNT checkpoint) to the ONNX folder
 libarc runs (see c/docs/at2_contract.md).
 
-    python c/tools/export_at2_asr.py --nemo final_asr.nemo --out MODELS/at2/asr [--att 70,1 70,6] [--work DIR]
+    python c/tools/export_at2_asr.py --nemo final_asr.nemo --out MODELS/at2/asr [--att 70,1 70,6] [--early 2 5] [--work DIR]
 
 Writes OUT/:
   encoder_first_<L>.onnx, encoder_<L>.onnx   per lookahead L (e.g. 70_1): the first streaming chunk (no pre-encode cache)
@@ -13,6 +13,8 @@ Writes OUT/:
   joint_net.onnx    joint output             f [N,J], g [N,J] -> logits [N,V+1] (no softmax)
   frontend.npz      window [400], fb [n_mels,257] from the NeMo preprocessor
   tokens.txt, tokenizer.model, config.json
+  With --early 2 5, every encoder graph also returns the outputs of those layers (0-based) as layer_2, layer_5 [1, T, D]
+  (frame t = frame t of `outputs`), and config.json names them under "early_layers" (needs libarc >= 1.8.0).
 
 Needs nemo_toolkit, torch, onnx (inference only; nothing from any training code). Large temporary graphs go to --work
 (default OUT/.work), one at a time. Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see LICENSE.
@@ -73,11 +75,16 @@ class SharedWeights:
         self.f = open(path, "wb")
         self.n_shared = self.n_new = 0
 
-    def add_graph(self, src_onnx, dst_onnx):
+    def add_graph(self, src_onnx, dst_onnx, early=()):
         import onnx
         from onnx.external_data_helper import set_external_data
         m = onnx.load(src_onnx)                           # pulls the graph's own external data into memory
         loc = os.path.basename(self.path)
+        for q in early:                                   # the layer's own output (after norm_out) as a graph output
+            t = f"/layers.{q}/norm_out/LayerNormalization_output_0"
+            assert any(t in n.output for n in m.graph.node), f"{src_onnx}: no tensor {t}"
+            m.graph.node.append(onnx.helper.make_node("Identity", [t], [f"layer_{q}"], name=f"/early/layer_{q}"))
+            m.graph.output.append(onnx.helper.make_tensor_value_info(f"layer_{q}", onnx.TensorProto.FLOAT, [1, None, None]))
         for t in _tensors(m.graph):
             if not t.HasField("raw_data") or len(t.raw_data) < self.threshold:
                 continue
@@ -110,6 +117,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--att", nargs="+", default=["70,1", "70,6"])
     ap.add_argument("--default_att", default="70,1")
+    ap.add_argument("--early", nargs="*", type=int, default=[], help="encoder layers (0-based) whose outputs the graphs also return")
     ap.add_argument("--work", default="")
     ap.add_argument("--opset", type=int, default=17)
     a = ap.parse_args()
@@ -136,7 +144,7 @@ def main():
             shutil.rmtree(tmp, ignore_errors=True)
             os.makedirs(tmp)
             enc.export(os.path.join(tmp, "g.onnx"), onnx_opset_version=a.opset, check_trace=False, verbose=False)
-            sizes[name] = store.add_graph(os.path.join(tmp, "g.onnx"), os.path.join(a.out, name + ".onnx"))
+            sizes[name] = store.add_graph(os.path.join(tmp, "g.onnx"), os.path.join(a.out, name + ".onnx"), a.early)
             shutil.rmtree(tmp)
             print(name, sizes[name], "new", store.n_new, "shared", store.n_shared, flush=True)
         enc.streaming_cfg.drop_extra_pre_encoded = drop
@@ -199,6 +207,9 @@ def main():
                        "tail_pad_s of silence goes after each utterance; streamed mel = the n // hop valid frames.",
         sizes=sizes,
     )
+    if a.early:
+        assert a.early == sorted(set(a.early)) and 0 <= a.early[0] and a.early[-1] < len(enc.layers), a.early
+        cfg["early_layers"] = dict(layers=a.early, outputs=[f"layer_{q}" for q in a.early])
     json.dump(cfg, open(f"{a.out}/config.json", "w"), indent=1)
     for fn in sorted(os.listdir(a.out)):
         print(fn, os.path.getsize(f"{a.out}/{fn}"))

@@ -12,6 +12,7 @@
 #include "arc_at2_live.h"
 #include "arc_at2_tags.h"
 #include "arc_engine.h"
+#include "arc_text.h"
 #if defined(__has_include)
 #if __has_include("arc_at2_asr.h")
 #include "arc_at2_asr.h"
@@ -42,6 +43,12 @@ struct arc_at2 {
   char* model_version;
   char* min_libarc;
   arc_at2_live_params live;   /* live display defaults: built in, then calibration.json "stream" */
+  /* 1step Arc Mini: asr/ is a Moonshine transcript model (asr/config.json format "arc-at2-asr-moonshine"), run by libarc's
+   * own C (arc_create_ex ARC_TRANSCRIPT_ONLY); the tag layer reads its encoder states pooled to 80 ms (arc_encode_frames80).
+   * No ONNX Runtime needed. */
+  int asr_moon;
+  arc_engine* moon;
+  int moon_tried;
 };
 
 /* ------------------------------------------------------------------ errors (arc_last_error / arc_last_error_code) */
@@ -97,6 +104,76 @@ static int hindi_pick_int8(const char* dir, int precision) {
   int i8 = file_exists(p);
   if (f32 && i8) return precision == ARC_AT2_PRECISION_INT8;
   return i8;
+}
+
+/* asr/config.json says the ASR is a Moonshine transcript model (1step Arc Mini) */
+static int asr_is_moon(const char* dir) {
+  if (!dir) return 0;
+  char p[1200];
+  snprintf(p, sizeof p, "%s/asr/config.json", dir);
+  char* t = NULL;
+  size_t n = 0;
+  if (arc_read_file(p, &t, &n)) return 0;
+  arc_json* j = arc_json_parse(t, n);
+  int k = j && !strcmp(arc_json_str(arc_json_get(j, "format"), ""), "arc-at2-asr-moonshine");
+  arc_json_free(j);
+  arc_free(t);
+  return k;
+}
+
+static arc_engine* at2_moon(arc_at2* m) {
+  if (m->moon) return m->moon;
+  if (m->moon_tried) {
+    arc_seterr_code(ARC_E_MODEL, "the Moonshine ASR failed to load earlier (see the first error)");
+    return NULL;
+  }
+  m->moon_tried = 1;
+  char p[1200], err[512] = "";
+  snprintf(p, sizeof p, "%s/asr", m->dir);
+  m->moon = arc_create_ex(p, m->threads, ARC_TRANSCRIPT_ONLY, err, sizeof err);
+  if (!m->moon) arc_seterr_code(ARC_E_MODEL, "ASR (%s): %s", p, err[0] ? err : arc_geterr());
+  return m->moon;
+}
+
+/* the Moonshine ASR on pcm: words (times from the clip start), and the tag layer's 80 ms frames (*H, *T) */
+static arc_result* moon_words(arc_at2* m, const float* pcm, size_t n, int beams, int one_utt, float** H, int* T) {
+  arc_engine* e = at2_moon(m);
+  if (!e) return NULL;
+  arc_options to;
+  memset(&to, 0, sizeof to);
+  to.domain = "unknown";
+  to.words = 1;
+  to.beams = beams;
+  to.one_utterance = one_utt;
+  arc_result* t = arc_transcribe(e, pcm, n, &to);
+  if (!t) {
+    arc_seterr_code(ARC_E_RUNTIME, "Moonshine ASR: %s", arc_last_error());
+    return NULL;
+  }
+  if (H) {
+    int D = 0;
+    *H = arc_encode_frames80(e, pcm, n, T, &D);
+    if (!*H) {
+      arc_result_free(t);
+      arc_seterr_code(ARC_E_RUNTIME, "Moonshine encoder: %s", arc_last_error());
+      return NULL;
+    }
+  }
+  return t;
+}
+
+static arc_ext_word* moon_ext(const arc_result* t, float off, int* nw) {
+  int k = 0;
+  for (int u = 0; u < t->n_utts; ++u) k += t->utts[u].n_words;
+  arc_ext_word* ew = arc_malloc(sizeof(arc_ext_word) * (size_t)(k + 1));
+  k = 0;
+  for (int u = 0; u < t->n_utts; ++u)
+    for (int w = 0; w < t->utts[u].n_words; ++w) {
+      const arc_word* x = &t->utts[u].words[w];
+      ew[k++] = (arc_ext_word){x->text, x->start + off, x->end + off};
+    }
+  *nw = k;
+  return ew;
 }
 
 int arc_at2_set_hindi(arc_at2* m, int on, const arc_at2_hindi_config* c, char* err, size_t err_len) {
@@ -287,10 +364,20 @@ static arc_at2* open_impl(const char* dir, const arc_at2_config* c) {
   m->load = c->load;
   m->hindi_beam = c->hindi_beam;
   m->hindi_int8 = -1;
+  char p[1200];
   if (c->lookahead) snprintf(m->lookahead, sizeof m->lookahead, "%s", c->lookahead);
   if (read_manifest(m, dir)) goto fail;
+  m->asr_moon = asr_is_moon(dir);
+  if (!comp) {   /* the default components: a model that ships no names linker (1step Arc Mini) loads without it */
+    int has = 0;
+    if (dir) {
+      snprintf(p, sizeof p, "%s/tags/linker.safetensors", dir);
+      has = file_exists(p);
+    }
+    for (int i = 0; i < c->n_blobs && !has; ++i) has = c->blobs[i].path && !strcmp(c->blobs[i].path, "tags/linker.safetensors");
+    if (!has) eff &= ~ARC_AT2_LINKER;
+  }
   m->pool = arc_pool_create(m->threads);
-  char p[1200];
   if (eff & ARC_AT2_TAGS) {
     snprintf(p, sizeof p, "%s/tags", dir ? dir : "");
     if (!(m->tags = arc_at2_tags_load(p))) {
@@ -328,15 +415,18 @@ static arc_at2* open_impl(const char* dir, const arc_at2_config* c) {
     arc_at2_tags_enable(m->tags, run);
     arc_free(run);
   }
+  if ((comp & ARC_AT2_ASR) && m->asr_moon) {
+    if (!at2_moon(m)) goto fail;
+  }
 #ifdef AT2_HAVE_ASR
-  if (comp & ARC_AT2_ASR) {
+  else if (comp & ARC_AT2_ASR) {
     if (!at2_asr(m)) {
       tag_err(ARC_E_MODEL);
       goto fail;
     }
   }
 #else
-  if (comp & ARC_AT2_ASR) {
+  else if (comp & ARC_AT2_ASR) {
     arc_seterr_code(ARC_E_UNSUPPORTED, "ARC_AT2_ASR: this libarc was built without ONNX Runtime (build with make ARC_ORT=/path/to/onnxruntime, "
                                        "or use a prebuilt release), so it can only tag text");
     goto fail;
@@ -411,6 +501,7 @@ void arc_at2_destroy(arc_at2* m) {
 #ifdef AT2_HAVE_ASR
   arc_at2_asr_destroy((arc_at2_asr*)m->asr);
 #endif
+  arc_destroy(m->moon);
   arc_at2_hindi_free(m->hindi);
   arc_at2_list_free(m->list);
   arc_at2_linker_free(m->linker);
@@ -434,12 +525,12 @@ int arc_at2_model_info(const arc_at2* m, arc_at2_info* out) {
   out->min_libarc = m->min_libarc;
   out->libarc_version = ARC_VERSION;
   int comp = 0;
-  if (m->asr) comp |= ARC_AT2_ASR;
+  if (m->asr || m->moon) comp |= ARC_AT2_ASR;
   if (m->tags) comp |= ARC_AT2_TAGS;
   if (m->linker) comp |= ARC_AT2_LINKER;
   if (m->hindi) comp |= ARC_AT2_HINDI;
   out->components = comp;
-  out->asr_on_first_use = !m->components && !m->asr && !m->asr_tried;
+  out->asr_on_first_use = !m->components && (m->asr_moon ? !m->moon && !m->moon_tried : !m->asr && !m->asr_tried);
   out->lookahead = m->lookahead[0] ? m->lookahead : "default";
   out->hindi_int8 = m->hindi ? m->hindi_int8 : -1;
   out->load = m->load;
@@ -719,7 +810,8 @@ static arc_result* words_only(const wtime* ws, int nw, const char* text, float t
 
 static int head_out(const arc_at2* m, int h) { return h >= 0 && (!m->out_on || m->out_on[h]); }
 
-static arc_result* run_ex(arc_at2* m, const float* H, int T, const wtime* ws, int nw, const char* text, float t0, float t1,
+/* E: the encoder's early layers for models that read them (arc_at2_tags_run_early), or NULL */
+static arc_result* run_ex(arc_at2* m, const float* H, const float* E, int T, const wtime* ws, int nw, const char* text, float t0, float t1,
                           const arc_options* o, int hindi_beam, live_ctx* lc) {
   double tw0 = arc_time_ms();
   if (!m->tags) return words_only(ws, nw, text, t0, t1, tw0);
@@ -731,7 +823,7 @@ static arc_result* run_ex(arc_at2* m, const float* H, int T, const wtime* ws, in
   int *pc = NULL, *pw = NULL, nwk = 0;
   int L = arc_at2_tags_pieces(tg, words, nw, &pc, &pw, &nwk);
   arc_at2_tag_out to;
-  if (arc_at2_tags_run(tg, m->pool, H, T, T, pc, pw, L, 0, &to)) {
+  if (arc_at2_tags_run_early(tg, m->pool, H, E, T, T, pc, pw, L, 0, &to)) {
     arc_free(words), arc_free(pc), arc_free(pw);
     tag_err(ARC_E_RUNTIME);
     return NULL;
@@ -937,12 +1029,12 @@ static arc_result* run_ex(arc_at2* m, const float* H, int T, const wtime* ws, in
   return arc_result_finish(R, t1 - t0, (float)(arc_time_ms() - tw0));
 }
 
-static arc_result* run(arc_at2* m, const float* H, int T, const wtime* ws, int nw, const char* text, float t0, float t1,
+static arc_result* run(arc_at2* m, const float* H, const float* E, int T, const wtime* ws, int nw, const char* text, float t0, float t1,
                        const arc_options* o) {
-  return run_ex(m, H, T, ws, nw, text, t0, t1, o, 0, NULL);
+  return run_ex(m, H, E, T, ws, nw, text, t0, t1, o, 0, NULL);
 }
 
-arc_result* arc_at2_tag_words(arc_at2* m, const float* H, int T, const arc_ext_word* w, int n, const arc_options* o) {
+static arc_result* tag_words(arc_at2* m, const float* H, const float* E, int T, const arc_ext_word* w, int n, const arc_options* o) {
   arc_clearerr();
   if (!m) FAIL_NULL(ARC_E_ARG, "arc_at2_tag_words: NULL model");
   if (n < 0 || (n > 0 && !w) || (H && T < 0)) FAIL_NULL(ARC_E_ARG, "arc_at2_tag_words: words NULL / n %d / T %d", n, T);
@@ -959,10 +1051,14 @@ arc_result* arc_at2_tag_words(arc_at2* m, const float* H, int T, const arc_ext_w
   }
   float t1 = n ? w[n - 1].end : T * 0.08f;
   if (H && T * 0.08f > t1) t1 = T * 0.08f;
-  arc_result* r = run(m, H, H ? T : 0, ws, n, text, 0.0f, t1 > 0 ? t1 : 0, o);
+  arc_result* r = run(m, H, H ? E : NULL, H ? T : 0, ws, n, text, 0.0f, t1 > 0 ? t1 : 0, o);
   arc_free(ws);
   arc_free(text);
   return r;
+}
+
+arc_result* arc_at2_tag_words(arc_at2* m, const float* H, int T, const arc_ext_word* w, int n, const arc_options* o) {
+  return tag_words(m, H, NULL, T, w, n, o);
 }
 
 arc_result* arc_at2_tag_text(arc_at2* m, const char* text, const arc_options* o) {
@@ -986,6 +1082,34 @@ arc_result* arc_at2_transcribe(arc_at2* m, const float* pcm, size_t n, const arc
   if (m->n_streams) FAIL_NULL(ARC_E_STATE, "arc_at2_transcribe: a stream is open on this model (one call at a time per arc_at2)");
   if (m->components && !(m->components & ARC_AT2_ASR))
     FAIL_NULL(ARC_E_STATE, "arc_at2_transcribe: the ASR is not loaded (ARC_AT2_ASR in arc_at2_config.components)");
+  if (m->asr_moon) {   /* 1step Arc Mini: Moonshine transcript (Arc's segmentation, beams from o), tags on the whole clip */
+    float* H = NULL;
+    int T = 0, nw = 0;
+    arc_result* t = moon_words(m, pcm, n, o ? o->beams : 0, o ? o->one_utterance : 0, m->tags ? &H : NULL, &T);
+    if (!t) return NULL;
+    arc_ext_word* ew = moon_ext(t, 0.0f, &nw);
+    arc_result* r;
+    if (m->tags) r = arc_at2_tag_words(m, H, T, ew, nw, o);
+    else {
+      wtime* ws = arc_malloc(sizeof(wtime) * (size_t)(nw + 1));
+      size_t l = 1;
+      for (int i = 0; i < nw; ++i) ws[i] = (wtime){ew[i].text, ew[i].start, ew[i].end}, l += strlen(ew[i].text) + 1;
+      char* text = arc_malloc(l);
+      text[0] = 0;
+      for (int i = 0; i < nw; ++i) {
+        if (i) strcat(text, " ");
+        strcat(text, ew[i].text);
+      }
+      r = words_only(ws, nw, text, 0.0f, (float)n / 16000.0f, arc_time_ms());
+      arc_free(text);
+      arc_free(ws);
+    }
+    if (r) ((arc_result*)r)->audio_s = (float)n / 16000.0f;
+    arc_free(ew);
+    arc_free_floats(H);
+    arc_result_free(t);
+    return r;
+  }
 #ifdef AT2_HAVE_ASR
   if (!at2_asr(m)) {
     tag_err(ARC_E_MODEL);
@@ -1000,7 +1124,7 @@ arc_result* arc_at2_transcribe(arc_at2* m, const float* pcm, size_t n, const arc
   for (int i = 0; i < h->n_words; ++i) ew[i] = (arc_ext_word){h->words[i].text, h->words[i].start, h->words[i].end};
   /* the tag layer sees the frames covering the clip (the offline length), not the tail padding */
   arc_result* r;
-  if (m->tags) r = arc_at2_tag_words(m, h->H, h->T_audio < h->T ? h->T_audio : h->T, ew, h->n_words, o);
+  if (m->tags) r = tag_words(m, h->H, h->E, h->T_audio < h->T ? h->T_audio : h->T, ew, h->n_words, o);
   else {
     wtime* ws = arc_malloc(sizeof(wtime) * (size_t)(h->n_words + 1));
     for (int i = 0; i < h->n_words; ++i) ws[i] = (wtime){h->words[i].text, h->words[i].start, h->words[i].end};
@@ -1070,6 +1194,16 @@ static arc_at2_asr* at2_asr(arc_at2* m) {
     m->asr_tried = 1;
     m->asr = arc_at2_asr_create(p, m->lookahead[0] ? m->lookahead : NULL, m->threads, err, sizeof err);
     if (!m->asr) arc_seterr_code(ARC_E_MODEL, "ASR (%s): %s", p, err);
+    else if (m->tags) {   /* the tag layer's early-layer branches read exactly the layers asr/ exports */
+      const int *lt = NULL, *la = NULL;
+      int nt = arc_at2_tags_early(m->tags, &lt), na = arc_at2_asr_early((arc_at2_asr*)m->asr, &la);
+      if (nt && (nt != na || memcmp(lt, la, sizeof(int) * (size_t)nt))) {
+        arc_at2_asr_destroy((arc_at2_asr*)m->asr);
+        m->asr = NULL;
+        arc_seterr_code(ARC_E_MODEL, "%s: tags/ reads early encoder layers asr/ does not export (asr/config.json "
+                                     "early_layers): asr/ and tags/ come from different model bundles", m->dir);
+      }
+    }
   } else if (!m->asr)
     arc_seterr_code(ARC_E_MODEL, "the v2 ASR failed to load earlier (see the first error; arc_at2_set_lookahead retries)");
   return (arc_at2_asr*)m->asr;
@@ -1107,6 +1241,15 @@ struct arc_at2_stream {
   /* the live display policy (NULL: raw_partial_tags) */
   arc_at2_live* live;
   live_ctx lc;
+  /* 1step Arc Mini (Moonshine ASR): utterances from Arc's energy segmenter (as arc_transcribe), each decoded and tagged
+   * when it closes (FINAL); PARTIAL = a greedy decode of the open utterance every live_every_s */
+  int moon;
+  float* buf;           /* samples [base, base + nbuf) of the stream */
+  size_t nbuf, cap;
+  long base, fed;
+  arc_seg* seg;
+  int nfr;              /* 100 ms frames fed to the segmenter */
+  double next_partial;
 };
 
 static void free_strs(char** v, int n) {
@@ -1146,6 +1289,10 @@ static char* join_strs(char** v, int n) {
 
 void arc_at2_stream_stats(const arc_at2_stream* s, double* compute_s, double* audio_s) {
   if (compute_s) *compute_s = s ? s->compute_ms / 1000.0 : 0;
+  if (s && s->moon) {
+    if (audio_s) *audio_s = s->fed / 16000.0;
+    return;
+  }
 #ifdef AT2_HAVE_ASR
   if (audio_s) *audio_s = s && s->as ? arc_at2_asr_stream_audio_s(s->as) : 0;
 #else
@@ -1211,7 +1358,7 @@ static arc_result* tag_open(arc_at2_stream* s, const uwords* u, int hb, int disp
     s->lc.edge = (float)arc_at2_asr_stream_audio_s(s->as);
     lc = &s->lc;
   }
-  return run_ex(s->m, H, H ? f1 - f0 : 0, u->wt, u->n, u->text, f0 * 0.08f, f1 * 0.08f, &o, hb, lc);
+  return run_ex(s->m, H, H ? arc_at2_asr_stream_E(s->as, f0) : NULL, H ? f1 - f0 : 0, u->wt, u->n, u->text, f0 * 0.08f, f1 * 0.08f, &o, hb, lc);
 }
 
 static void emit(arc_at2_stream* s, int kind, const uwords* u, const arc_result* r, const char* hi, const char* st, float ms) {
@@ -1372,8 +1519,150 @@ static void after_push(arc_at2_stream* s) {
 }
 #endif
 
+/* ------------------------------------------------------------------ 1step Arc Mini streams (Moonshine ASR) */
+static void moon_emit(arc_at2_stream* s, int kind, const arc_ext_word* ew, int nw, const char* text, const arc_result* r,
+                      float ms) {
+  if (!s->c.on_output) return;
+  const char* hi = r ? arc_utt_hindi(r, 0) : NULL;
+  arc_at2_stream_out o = {.kind = kind, .id = s->utt, .text = text, .words = ew, .n_words = nw, .r = r, .hindi = hi,
+                          .hindi_stable = hi, .audio_s = (float)(s->fed / 16000.0), .ms = ms};
+  if (nw) o.start = ew[0].start, o.end = ew[nw - 1].end;
+  s->c.on_output(&o, s->c.user);
+}
+
+static char* join_ext(const arc_ext_word* ew, int nw) {
+  size_t l = 1;
+  for (int i = 0; i < nw; ++i) l += strlen(ew[i].text) + 1;
+  char* t = arc_malloc(l);
+  t[0] = 0;
+  for (int i = 0; i < nw; ++i) {
+    if (i) strcat(t, " ");
+    strcat(t, ew[i].text);
+  }
+  return t;
+}
+
+/* decode stream samples [a, b) (clipped to what is kept) as one utterance; final: also tag it and emit FINAL */
+static void moon_utt(arc_at2_stream* s, long a, long b, int final) {
+  if (a < s->base) a = s->base;
+  if (b > s->fed) b = s->fed;
+  if (b - a < 1600) return;
+  const float* pcm = s->buf + (a - s->base);
+  float* H = NULL;
+  int T = 0, nw = 0;
+  arc_result* t = moon_words(s->m, pcm, (size_t)(b - a), final ? 0 : 1, 1, final && s->m->tags ? &H : NULL, &T);
+  if (!t) return;
+  float off = (float)(a / 16000.0);
+  arc_ext_word* ew = moon_ext(t, off, &nw);
+  char* text = join_ext(ew, nw);
+  if (!final) {
+    if (nw) moon_emit(s, ARC_AT2_OUT_PARTIAL, ew, nw, text, NULL, 0);
+  } else if (nw) {
+    double t0 = arc_time_ms();
+    arc_result* r = NULL;
+    if (s->m->tags) {
+      wtime* ws = arc_malloc(sizeof(wtime) * (size_t)(nw + 1));
+      for (int i = 0; i < nw; ++i) ws[i] = (wtime){ew[i].text, ew[i].start, ew[i].end};
+      arc_options o;
+      memset(&o, 0, sizeof o);
+      o.names = !s->c.no_names;
+      o.events = !s->c.no_events;
+      o.trunk = 1;
+      int hb = s->c.hindi != ARC_AT2_HINDI_OFF && s->m->hindi ? s->c.hindi_beam : -1;
+      r = run_ex(s->m, H, NULL, T, ws, nw, text, off, off + T * 0.08f, &o, hb, NULL);
+      arc_free(ws);
+    }
+    moon_emit(s, ARC_AT2_OUT_FINAL, ew, nw, text, r, (float)(arc_time_ms() - t0));
+    arc_result_free(r);
+    s->utt++;
+  }
+  arc_free(text);
+  arc_free(ew);
+  arc_free_floats(H);
+  arc_result_free(t);
+}
+
+/* an utterance [f0, f1] (100 ms frames) closed: decode it with the pad arc_transcribe uses, then drop the audio before it */
+static void moon_close(arc_at2_stream* s, int f0, int f1) {
+  long pad = (long)(s->m->moon->pad_s * 16000);
+  long a = (long)f0 * 1600 - pad, b = (long)(f1 + 1) * 1600 + pad;
+  moon_utt(s, a < 0 ? 0 : a, b, 1);
+  long keep = (long)(f1 + 1) * 1600 - pad;
+  if (keep > s->base) {
+    long d = keep - s->base;
+    if (d > (long)s->nbuf) d = (long)s->nbuf;
+    memmove(s->buf, s->buf + d, sizeof(float) * (s->nbuf - (size_t)d));
+    s->nbuf -= (size_t)d;
+    s->base += d;
+  }
+}
+
+static int moon_push(arc_at2_stream* s, const float* pcm, size_t n) {
+  if (s->nbuf + n > s->cap) {
+    size_t c = (s->nbuf + n) * 2 + 16000;
+    float* nb = arc_malloc(sizeof(float) * c);
+    if (!nb) FAIL_INT(ARC_E_NOMEM, "arc_at2_stream_push: out of memory");
+    if (s->nbuf) memcpy(nb, s->buf, sizeof(float) * s->nbuf);
+    arc_free(s->buf);
+    s->buf = nb;
+    s->cap = c;
+  }
+  memcpy(s->buf + s->nbuf, pcm, sizeof(float) * n);
+  s->nbuf += n;
+  s->fed += (long)n;
+  while ((long)(s->nfr + 1) * 1600 <= s->fed) {
+    long a = (long)s->nfr * 1600;
+    int f0, f1;
+    const char* why;
+    if (a >= s->base && arc_seg_feed(s->seg, s->nfr, arc_frame_db(s->buf + (a - s->base), 1600), &f0, &f1, &why)) {
+      s->nfr++;
+      moon_close(s, f0, f1);
+    } else
+      s->nfr++;
+  }
+  int open = arc_seg_open(s->seg);
+  if (open >= 0 && s->fed - (long)open * 1600 >= 8000 && s->fed / 16000.0 >= s->next_partial) {   /* >= 0.5 s open */
+    moon_utt(s, (long)open * 1600, s->fed, 0);
+    s->next_partial = s->fed / 16000.0 + s->c.live_every_s;
+  }
+  return 0;
+}
+
+static void moon_finish(arc_at2_stream* s) {
+  if (s->nfr * 1600L < s->fed) {   /* the last partial frame */
+    long a = (long)s->nfr * 1600;
+    int f0, f1;
+    const char* why;
+    if (a >= s->base && arc_seg_feed(s->seg, s->nfr, arc_frame_db(s->buf + (a - s->base), (int)(s->fed - a)), &f0, &f1, &why))
+      moon_close(s, f0, f1);
+    s->nfr++;
+  }
+  int f0, f1;
+  const char* why;
+  if (arc_seg_flush(s->seg, &f0, &f1, &why)) moon_close(s, f0, f1);
+}
+
 arc_at2_stream* arc_at2_stream_open(arc_at2* m, const arc_at2_stream_config* c) {
   arc_clearerr();
+  if (m && m->asr_moon) {
+    if (m->n_streams) FAIL_NULL(ARC_E_STATE, "arc_at2_stream_open: this model already has an open stream (one stream per arc_at2: open another arc_at2 for a second one)");
+    if (m->components && !(m->components & ARC_AT2_ASR))
+      FAIL_NULL(ARC_E_STATE, "arc_at2_stream_open: the ASR is not loaded (ARC_AT2_ASR in arc_at2_config.components)");
+    if (c && c->hindi != ARC_AT2_HINDI_OFF && !m->hindi)
+      FAIL_NULL(ARC_E_STATE, "arc_at2_stream_open: hindi requested but the Hindi head is not loaded (ARC_AT2_HINDI or arc_at2_set_hindi)");
+    arc_engine* e = at2_moon(m);
+    if (!e) return NULL;
+    arc_at2_stream* s = arc_calloc(sizeof *s);
+    if (c) s->c = *c;
+    s->c.lookahead = NULL;
+    if (s->c.live_every_s <= 0) s->c.live_every_s = 1.0f;
+    s->m = m;
+    s->moon = 1;
+    s->seg = arc_seg_new(&e->seg);
+    s->next_partial = s->c.live_every_s;
+    m->n_streams++;
+    return s;
+  }
 #ifdef AT2_HAVE_ASR
   if (!m) FAIL_NULL(ARC_E_ARG, "arc_at2_stream_open: NULL model");
   if (m->n_streams) FAIL_NULL(ARC_E_STATE, "arc_at2_stream_open: this model already has an open stream (one stream per arc_at2: open another arc_at2 for a second one)");
@@ -1428,6 +1717,14 @@ arc_at2_stream* arc_at2_stream_open(arc_at2* m, const arc_at2_stream_config* c) 
 
 int arc_at2_stream_push(arc_at2_stream* s, const float* pcm, size_t n) {
   arc_clearerr();
+  if (s && s->moon) {
+    STREAM_CHECK(s, "arc_at2_stream_push");
+    if (!pcm && n) FAIL_INT(ARC_E_ARG, "arc_at2_stream_push: pcm NULL with n %zu", n);
+    double t = arc_time_ms();
+    int rc = moon_push(s, pcm, n);
+    s->compute_ms += arc_time_ms() - t;
+    return rc;
+  }
 #ifdef AT2_HAVE_ASR
   STREAM_CHECK(s, "arc_at2_stream_push");
   if (!pcm && n) FAIL_INT(ARC_E_ARG, "arc_at2_stream_push: pcm NULL with n %zu", n);
@@ -1445,6 +1742,17 @@ int arc_at2_stream_push(arc_at2_stream* s, const float* pcm, size_t n) {
 
 int arc_at2_stream_end_turn(arc_at2_stream* s) {
   arc_clearerr();
+  if (s && s->moon) {
+    STREAM_CHECK(s, "arc_at2_stream_end_turn");
+    double t = arc_time_ms();
+    int f0, f1;
+    const char* why;
+    if (arc_seg_flush(s->seg, &f0, &f1, &why)) moon_close(s, f0, f1);
+    arc_seg_free(s->seg);
+    s->seg = arc_seg_new(&s->m->moon->seg);
+    s->compute_ms += arc_time_ms() - t;
+    return 0;
+  }
 #ifdef AT2_HAVE_ASR
   STREAM_CHECK(s, "arc_at2_stream_end_turn");
   double t = arc_time_ms();
@@ -1459,6 +1767,14 @@ int arc_at2_stream_end_turn(arc_at2_stream* s) {
 
 int arc_at2_stream_finish(arc_at2_stream* s) {
   arc_clearerr();
+  if (s && s->moon) {
+    STREAM_CHECK(s, "arc_at2_stream_finish");
+    double t = arc_time_ms();
+    moon_finish(s);
+    s->finished = 1;
+    s->compute_ms += arc_time_ms() - t;
+    return 0;
+  }
 #ifdef AT2_HAVE_ASR
   STREAM_CHECK(s, "arc_at2_stream_finish");
   double t = arc_time_ms();
@@ -1486,6 +1802,13 @@ int arc_at2_stream_finish(arc_at2_stream* s) {
 
 void arc_at2_stream_close(arc_at2_stream* s) {
   if (!s) return;
+  if (s->moon) {
+    arc_seg_free(s->seg);
+    arc_free(s->buf);
+    if (s->m && s->m->n_streams > 0) s->m->n_streams--;
+    arc_free(s);
+    return;
+  }
 #ifdef AT2_HAVE_ASR
   arc_at2_asr_stream_close(s->as);
   if (s->m && s->m->n_streams > 0) s->m->n_streams--;
@@ -1496,3 +1819,16 @@ void arc_at2_stream_close(arc_at2_stream* s) {
   arc_free(s->lc.stable);
   arc_free(s);
 }
+
+/* The word channel's pieces of words (each word tokenised alone, the tag layer's own
+ * pieces_for), for a Hindi head run outside libarc (ONNX Runtime in the host). *pieces / *piece_word malloc'd (free
+ * with arc_free_ints); returns the piece count, -1 on error. */
+int arc_at2_word_pieces(arc_at2* m, const char* const* words, int nw, int** pieces, int** piece_word, int* n_words) {
+  if (!m || !m->tags || !pieces || !piece_word) return -1;
+  int nk = 0;
+  int L = arc_at2_tags_pieces(m->tags, words, nw, pieces, piece_word, &nk);
+  if (n_words) *n_words = nk;
+  return L;
+}
+
+void arc_free_ints(int* p) { arc_free(p); }

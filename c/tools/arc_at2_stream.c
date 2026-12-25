@@ -90,7 +90,7 @@ int main(int argc, char** argv) {
                     "[--hindi-every 1] [--int8] [--names FILE] [--endpoint-ms 640] [--check]\n", argv[0]);
     return 2;
   }
-  int threads = 4, chunk_ms = 100, hindi = ARC_AT2_HINDI_FINAL, hint8 = 0, ep = 0, check = 0, quiet = 0;
+  int threads = 4, chunk_ms = 100, hindi = -1, hint8 = 0, ep = 0, check = 0, quiet = 0;
   int uncal = 0;
   float every = 1.0f;
   const char *look = "70,6", *names = NULL;
@@ -126,6 +126,13 @@ int main(int argc, char** argv) {
     return 1;
   }
   if (uncal) arc_at2_set_calibration(m, 0);   /* --uncalibrated: the raw model even with a calibration.json */
+  if (hindi < 0) {   /* default: the Hindi line on final utterances when the folder ships hindi/ (1step Arc Full has none) */
+    char hp[1200];
+    snprintf(hp, sizeof hp, "%s/hindi/hindi_config.json", model_dir);
+    FILE* hf = fopen(hp, "rb");
+    hindi = hf && strcmp(arc_nft2_backend(), "none") ? ARC_AT2_HINDI_FINAL : ARC_AT2_HINDI_OFF;   /* and libarc has ONNX Runtime */
+    if (hf) fclose(hf);
+  }
   if (hindi != ARC_AT2_HINDI_OFF) {
     arc_at2_hindi_config hc;
     arc_at2_hindi_config_default(&hc);
