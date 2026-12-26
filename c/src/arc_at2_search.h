@@ -23,6 +23,7 @@ typedef struct {
   int tagged;                       /* 1: a tagged name no entry sounds like may still link */
   int short_n;                      /* lists up to this size ... */
   float short_lead;                 /* ... need this lead */
+  int max_n;                        /* above this size nothing is linked, only unsure (not tested enough) */
   int on;
 } arc_at2_rule;
 arc_at2_rule arc_at2_rule_read(const char* json, const char* on);   /* either may be NULL */

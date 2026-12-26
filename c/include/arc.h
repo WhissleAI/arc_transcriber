@@ -673,7 +673,8 @@ int arc_at2_set_names(arc_at2* m, const arc_name_entry* names, int n);
  * strict rule that gets stricter with the size of the list decides. The transcript is never changed: each arc_name keeps
  * the words as heard (heard, words) beside the entry (entity); state "abstain" = unsure, candidate says what it may be;
  * src "list"; tag "LIST_TERM" when the words are no tagged name. 0 = off, as before. Not called: as the package says (its linker file
- * may turn the search on and carry its own cut-offs; without that mark it is off). Tested with lists up to 500. 0 / -1. */
+ * may turn the search on and carry its own cut-offs; without that mark it is off). Tested with
+ * lists up to 500; with more entries nothing is "linked", the finds come back as "abstain" with their candidate. 0 / -1. */
 int arc_at2_set_names_search(arc_at2* m, int on);
 /* 1step Arc Mini, experimental, medicine lists only: finished utterances are also LISTENED to for the names and aliases of
  * arc_at2_set_names' list. A second reading favours them; a whole listed name found there becomes a link (arc_name, src

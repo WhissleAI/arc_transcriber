@@ -188,13 +188,13 @@ int arc_at2_list_offers(const arc_at2_list* x, const char* const* words, int W, 
 
 /* ---- the rule: built-in values chosen on training-side clips, for lists of 10 to 500 */
 arc_at2_rule arc_at2_rule_read(const char* json, const char* on) {
-  arc_at2_rule r = {.82f, .1f, .82f, .9f, .3f, .5f, .6f, .2f, 0, 20, .9f, on && !strcmp(on, "1")};
+  arc_at2_rule r = {.82f, .1f, .82f, .9f, .3f, .5f, .6f, .2f, 0, 20, .9f, 500, on && !strcmp(on, "1")};
   arc_json* j = json ? arc_json_parse(json, strlen(json)) : NULL;
 #define V(k) r.k = (float)arc_json_num(arc_json_get(j, #k), r.k)
 #define I(k) r.k = (int)arc_json_num(arc_json_get(j, #k), r.k)
   if (j) {
     V(s50), V(slope), V(s_min), V(s_max), V(p_link), V(p_nil), V(lead), V(p_unsure), V(short_lead);
-    I(tagged), I(short_n);
+    I(tagged), I(short_n), I(max_n);
     arc_json_free(j);
   }
 #undef V
@@ -231,7 +231,7 @@ int arc_at2_search_decide(const arc_at2_rule* r, const arc_at2_find* sp, const a
     arc_at2_find f = sp[i];
     f.p = p;
     f.entry = res[i].cand[0];
-    if (p >= r->p_link && res[i].p_not_in_list < r->p_nil && p - p2 >= lead) f.state = ARC_AT2_LINKED;
+    if (p >= r->p_link && res[i].p_not_in_list < r->p_nil && p - p2 >= lead && list_n <= r->max_n) f.state = ARC_AT2_LINKED;
     else if (p >= r->p_unsure) f.state = ARC_AT2_ABSTAIN;
     else continue;
     c[n] = (pick){f, n};

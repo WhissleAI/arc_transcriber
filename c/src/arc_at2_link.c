@@ -647,7 +647,8 @@ static int kind_ix(const char* kind) {
 struct arc_at2_linker {
   arc_weights* w;
   arc_file* bagf;
-  const arc_tensor* bag;   /* [262144, 192] F32 or F16, in the mapping */
+  const arc_tensor* bag;   /* [262144, 192] F32, F16 or I8, or [262144, 96] U8 (two 4-bit values, low first, minus 8), in the mapping */
+  const float* bag_s;      /* I8, U8: names.bag.scale [262144] */
   int d, d_bag, K;
   float tau, t_link, t_nil;
   const float *mlp_ln_w, *mlp_ln_b, *mlp1_b, *mlp3_b, *kind_emb, *ctx_ln_w, *ctx_ln_b, *ctx_b, *fuse_b, *kh_b, *nb0_b, *nb2_b,
@@ -663,12 +664,13 @@ arc_at2_linker* arc_at2_linker_load(const char* dir) {
   snprintf(path, sizeof path, "%s/linker.safetensors", dir);
   if (!(l->w = arc_weights_open(path)) || !(l->bagf = arc_file_open(path))) goto fail;
   l->bag = arc_file_find(l->bagf, "names.bag.weight");
-  if (!l->bag || l->bag->ndim != 2 || l->bag->shape[0] != N_BUCKETS || (l->bag->dtype != ARC_F32 && l->bag->dtype != ARC_F16)) {
-    arc_seterr("%s: names.bag.weight missing or not [%d, d] float", path, N_BUCKETS);
+  if (!l->bag || l->bag->ndim != 2 || l->bag->shape[0] != N_BUCKETS || (l->bag->dtype != ARC_F32 && l->bag->dtype != ARC_F16 && l->bag->dtype != ARC_I8 && l->bag->dtype != ARC_U8)) {
+    arc_seterr("%s: names.bag.weight missing or not [%d, d]", path, N_BUCKETS);
     goto fail;
   }
-  l->d_bag = (int)l->bag->shape[1];
+  l->d_bag = (int)l->bag->shape[1] * (l->bag->dtype == ARC_U8 ? 2 : 1);
   arc_weights* w = l->w;
+  if ((l->bag->dtype == ARC_I8 || l->bag->dtype == ARC_U8) && !(l->bag_s = arc_weights_f32(w, "names.bag.scale", N_BUCKETS))) goto fail;
   int64_t sh[8];
   if (arc_weights_shape(w, "kind_emb.weight", sh) != 2 || sh[0] != NK) {
     arc_seterr("%s: kind_emb.weight", path);
@@ -755,6 +757,14 @@ static void names_enc(const arc_at2_linker* l, arc_pool* pool, int* const* ids, 
       if (l->bag->dtype == ARC_F32) {
         const float* e = (const float*)l->bag->data + row;
         for (int c = 0; c < db; ++c) r[c] += e[c];
+      } else if (l->bag->dtype == ARC_I8) {
+        const int8_t* e = (const int8_t*)l->bag->data + row;
+        float q = l->bag_s[ids[i][k]];
+        for (int c = 0; c < db; ++c) r[c] += q * e[c];
+      } else if (l->bag->dtype == ARC_U8) {
+        const uint8_t* e = (const uint8_t*)l->bag->data + row / 2;
+        float q = l->bag_s[ids[i][k]];
+        for (int c = 0; c < db; c += 2) r[c] += q * ((e[c / 2] & 15) - 8), r[c + 1] += q * ((e[c / 2] >> 4) - 8);
       } else {
         const uint16_t* e = (const uint16_t*)l->bag->data + row;
         for (int c = 0; c < db; ++c) r[c] += arc_half_to_float(e[c]);
