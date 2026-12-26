@@ -3,6 +3,7 @@
 """
 import json
 import os
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -18,6 +19,13 @@ if not (SRC / "tags" / "linker.safetensors").exists():
     pytest.skip("the bundle ships no names linker (1step Arc Mini)", allow_module_level=True)
 NAMES = ["Jabari Smith", "Karen Miller", "Acme Health"]
 TEXTS = ["please call Jabari Smith today", "I spoke with Karen Miller at Acme Health", "Bob Johnson from Microsoft met Angela Merkel in Berlin"]
+
+
+@pytest.fixture
+def folder(tmp_path):
+    """removed after each case, pass or fail: a damaged linker takes up to 103 MB (everything else is links)"""
+    yield tmp_path
+    shutil.rmtree(tmp_path, ignore_errors=True)
 
 
 FILES = ["linker.safetensors", "linker_q4.safetensors"]
@@ -75,29 +83,29 @@ def damaged(tmp, tensor, value, share=1.0, file="linker.safetensors"):
 @pytest.mark.parametrize("file", FILES)
 @pytest.mark.parametrize("value", [float("nan"), float("inf")])
 @pytest.mark.parametrize("tensor", ["log_tau", "rr.0.bias", "names.mlp.1.weight"])
-def test_refused_at_opening(tmp_path, tensor, value, file):
+def test_refused_at_opening(folder, tensor, value, file):
     with pytest.raises(arc_at2.ModelError, match=tensor):
-        arc_at2.Model(damaged(tmp_path, tensor, value, file=file), components=["tags", "linker"], threads=1)
+        arc_at2.Model(damaged(folder, tensor, value, file=file), components=["tags", "linker"], threads=1)
 
 
 @pytest.mark.parametrize("share", [1.0, 0.002])
 @pytest.mark.parametrize("value", [float("nan"), float("inf")])
-def test_q4_scale_refused_at_opening(tmp_path, value, share):
+def test_q4_scale_refused_at_opening(folder, value, share):
     with pytest.raises(arc_at2.ModelError, match="names.bag.scale"):
-        arc_at2.Model(damaged(tmp_path, "names.bag.scale", value, share, FILES[1]), components=["tags", "linker"], threads=1)
+        arc_at2.Model(damaged(folder, "names.bag.scale", value, share, FILES[1]), components=["tags", "linker"], threads=1)
 
 
 @pytest.mark.parametrize("file", FILES)
-def test_default_components_open_without_it(tmp_path, file):
+def test_default_components_open_without_it(folder, file):
     """not asked for by name: the model works as if the file were absent, and setting a list says why"""
-    with arc_at2.Model(damaged(tmp_path, "rr.0.bias", float("nan"), file=file), threads=1) as m:
+    with arc_at2.Model(damaged(folder, "rr.0.bias", float("nan"), file=file), threads=1) as m:
         assert all(m.tag_text(t).text for t in TEXTS)
         with pytest.raises(Exception, match="download the file again"):
             m.set_names(NAMES)
 
 
-def test_q4_links(tmp_path):
-    with arc_at2.Model(damaged(tmp_path, None, 0, file=FILES[1]), components=["tags", "linker"], threads=1) as m:
+def test_q4_links(folder):
+    with arc_at2.Model(damaged(folder, None, 0, file=FILES[1]), components=["tags", "linker"], threads=1) as m:
         m.set_names(NAMES)
         m.set_names_search(True)
         assert [n.entity for t in TEXTS for n in m.tag_text(t).names if n.state == "linked"] == NAMES
@@ -105,8 +113,8 @@ def test_q4_links(tmp_path):
 
 @pytest.mark.parametrize("share", [1.0, 0.02, 0.002])
 @pytest.mark.parametrize("value", [float("nan"), float("inf")])
-def test_name_table(tmp_path, value, share):
-    with arc_at2.Model(damaged(tmp_path, "names.bag.weight", value, share), components=["tags", "linker"], threads=1) as m:
+def test_name_table(folder, value, share):
+    with arc_at2.Model(damaged(folder, "names.bag.weight", value, share), components=["tags", "linker"], threads=1) as m:
         before = [m.tag_text(t).text for t in TEXTS]
         try:
             m.set_names(NAMES)
