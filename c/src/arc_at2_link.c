@@ -658,10 +658,19 @@ struct arc_at2_linker {
 
 const char* arc_at2_linker_meta(const arc_at2_linker* l, const char* key) { return arc_file_metadata(l->bagf, key); }
 
-arc_at2_linker* arc_at2_linker_load(const char* dir) {
+static int finite_all(const float* x, int64_t n, const char* path, const char* name) {
+  for (int64_t i = 0; i < n; ++i)
+    if (!isfinite(x[i])) {
+      arc_seterr("%s: %s holds a value that is no number", path, name);
+      return 0;
+    }
+  return 1;
+}
+
+arc_at2_linker* arc_at2_linker_load(const char* dir, const char* file) {
   char path[1200];
   arc_at2_linker* l = arc_calloc(sizeof *l);
-  snprintf(path, sizeof path, "%s/linker.safetensors", dir);
+  snprintf(path, sizeof path, "%s/%s", dir, file ? file : "linker.safetensors");
   if (!(l->w = arc_weights_open(path)) || !(l->bagf = arc_file_open(path))) goto fail;
   l->bag = arc_file_find(l->bagf, "names.bag.weight");
   if (!l->bag || l->bag->ndim != 2 || l->bag->shape[0] != N_BUCKETS || (l->bag->dtype != ARC_F32 && l->bag->dtype != ARC_F16 && l->bag->dtype != ARC_I8 && l->bag->dtype != ARC_U8)) {
@@ -670,7 +679,7 @@ arc_at2_linker* arc_at2_linker_load(const char* dir) {
   }
   l->d_bag = (int)l->bag->shape[1] * (l->bag->dtype == ARC_U8 ? 2 : 1);
   arc_weights* w = l->w;
-  if ((l->bag->dtype == ARC_I8 || l->bag->dtype == ARC_U8) && !(l->bag_s = arc_weights_f32(w, "names.bag.scale", N_BUCKETS))) goto fail;
+  if ((l->bag->dtype == ARC_I8 || l->bag->dtype == ARC_U8) && (!(l->bag_s = arc_weights_f32(w, "names.bag.scale", N_BUCKETS)) || !finite_all(l->bag_s, N_BUCKETS, path, "names.bag.scale"))) goto fail;
   int64_t sh[8];
   if (arc_weights_shape(w, "kind_emb.weight", sh) != 2 || sh[0] != NK) {
     arc_seterr("%s: kind_emb.weight", path);
@@ -680,14 +689,15 @@ arc_at2_linker* arc_at2_linker_load(const char* dir) {
   l->K = ARC_AT2_K;
   int d = l->d, db = l->d_bag;
   const float* lt = arc_weights_f32(w, "log_tau", 1);
-  if (!lt) goto fail;
+  if (!lt || !finite_all(lt, 1, path, "log_tau")) goto fail;
   l->tau = expf(lt[0]);
   if (l->tau > 100.0f) l->tau = 100.0f;
   l->t_link = l->t_nil = 0.5f;
-  snprintf(path, sizeof path, "%s/tags.json", dir);
+  char tj[1200];
+  snprintf(tj, sizeof tj, "%s/tags.json", dir);
   char* js = NULL;
   size_t jn = 0;
-  if (!arc_read_file(path, &js, &jn)) {
+  if (!arc_read_file(tj, &js, &jn)) {
     arc_json* j = arc_json_parse(js, jn);
     const arc_json* lc = arc_json_get(j, "linker");
     l->t_link = (float)arc_json_num(arc_json_get(lc, "t_link"), 0.5);
@@ -695,7 +705,7 @@ arc_at2_linker* arc_at2_linker_load(const char* dir) {
     arc_json_free(j);
     arc_free(js);
   }
-#define F(f, nm, n) if (!(l->f = arc_weights_f32(w, nm, n))) goto fail
+#define F(f, nm, n) if (!(l->f = arc_weights_f32(w, nm, n)) || !finite_all(l->f, n, path, nm)) goto fail
 #define M(f, nm, o, k) if (!(l->f = arc_weights_mat(w, nm, o, k))) goto fail
   F(mlp_ln_w, "names.mlp.0.weight", db);
   F(mlp_ln_b, "names.mlp.0.bias", db);
@@ -1074,6 +1084,12 @@ int arc_at2_link_spans(arc_at2_linker* l, arc_pool* pool, const arc_at2_list* x,
       if (sr[r] > se[x->row_e[r]]) se[x->row_e[r]] = sr[r];
     for (int r = 0; r < R; ++r)
       if (sr[r] >= se[x->row_e[r]] - 1e-6f && r > br[x->row_e[r]]) br[x->row_e[r]] = r;
+    int broken = 0;   /* damaged weights: no row scored as a number */
+    for (int e = 0; e < n; ++e) broken |= br[e] < 0;
+    if (broken) {
+      o->p_not_in_list = 1.0f;
+      continue;
+    }
     int k = n < K ? n : K;
     /* top k: partial selection, descending; exact ties (the same spoken form in two entries) to the higher index, as
      * torch.topk returned them on the reference set */
@@ -1143,6 +1159,7 @@ int arc_at2_link_spans(arc_at2_linker* l, arc_pool* pool, const arc_at2_list* x,
     o->n_cand = k;
     for (int j = 0; j < k; ++j) o->cand[j] = ord[ci[j]], o->cand_p[j] = p[ci[j]];
     o->p_not_in_list = p[K];
+    if (!isfinite(sum)) o->n_cand = k = 0, o->p_not_in_list = 1.0f;   /* damaged weights: no answer, never a link */
     o->n_bi = k < 5 ? k : 5;
     for (int j = 0; j < o->n_bi; ++j) o->bi[j] = ord[j], o->bi_score[j] = se[ord[j]];
   }

@@ -190,11 +190,12 @@ int arc_at2_list_offers(const arc_at2_list* x, const char* const* words, int W, 
 arc_at2_rule arc_at2_rule_read(const char* json, const char* on) {
   arc_at2_rule r = {.82f, .1f, .82f, .9f, .3f, .5f, .6f, .2f, 0, 20, .9f, 500, on && !strcmp(on, "1")};
   arc_json* j = json ? arc_json_parse(json, strlen(json)) : NULL;
-#define V(k) r.k = (float)arc_json_num(arc_json_get(j, #k), r.k)
-#define I(k) r.k = (int)arc_json_num(arc_json_get(j, #k), r.k)
+  /* a value that is no number or out of range: the built-in one stays */
+#define V(k, lo, hi) { double x = arc_json_num(arc_json_get(j, #k), r.k); if (x >= lo && x <= hi) r.k = (float)x; }
+#define I(k, hi) { double x = arc_json_num(arc_json_get(j, #k), r.k); if (x >= 0 && x <= hi) r.k = (int)x; }
   if (j) {
-    V(s50), V(slope), V(s_min), V(s_max), V(p_link), V(p_nil), V(lead), V(p_unsure), V(short_lead);
-    I(tagged), I(short_n), I(max_n);
+    V(s50, 0, 1) V(slope, 0, 1) V(s_min, 0, 1) V(s_max, 0, 1) V(p_link, 0, 1) V(p_nil, 0, 1) V(lead, 0, 1) V(p_unsure, 0, 1) V(short_lead, 0, 1)
+    I(tagged, 1) I(short_n, 1e6) I(max_n, 1e6)
     arc_json_free(j);
   }
 #undef V
@@ -228,6 +229,7 @@ int arc_at2_search_decide(const arc_at2_rule* r, const arc_at2_find* sp, const a
     if (sp[i].sim < 0 ? !r->tagged : !sp[i].tagged && sp[i].sim < fl) continue;
     if (!res[i].n_cand) continue;
     float p = res[i].cand_p[0], p2 = res[i].n_cand > 1 ? res[i].cand_p[1] : 0;
+    if (!isfinite(p) || !isfinite(p2)) continue;
     arc_at2_find f = sp[i];
     f.p = p;
     f.entry = res[i].cand[0];

@@ -28,7 +28,8 @@ struct arc_at2 {
   arc_pool* pool;
   int threads;
   arc_at2_tags* tags;     /* NULL when the config leaves ARC_AT2_TAGS out */
-  arc_at2_linker* linker; /* NULL when the config leaves ARC_AT2_LINKER out */
+  arc_at2_linker* linker; /* NULL when the config leaves ARC_AT2_LINKER out, or the package has none */
+  char* linker_why;       /* why there is none, for arc_at2_set_names */
   arc_at2_list* list;
   void* asr;   /* arc_at2_asr*, opened at arc_at2_open (ARC_AT2_ASR) or on first use (default components) */
   int asr_tried;
@@ -420,6 +421,23 @@ void arc_at2_config_default(arc_at2_config* c) {
 static arc_at2_asr* at2_asr(arc_at2* m);
 #endif
 
+/* the names linker's file: linker_q4 (a small name table; libraries before 1.8.4 cannot read it and, by its own name, do not
+ * try) before linker; NULL: neither is there */
+static const char* linker_file(const char* dir, const arc_at2_config* c) {
+  static const char* N[] = {"linker_q4.safetensors", "linker.safetensors"};
+  char p[1200];
+  for (int k = 0; k < 2; ++k) {
+    if (dir) {
+      snprintf(p, sizeof p, "%s/tags/%s", dir, N[k]);
+      if (file_exists(p)) return N[k];
+    }
+    snprintf(p, sizeof p, "tags/%s", N[k]);
+    for (int i = 0; i < c->n_blobs; ++i)
+      if (c->blobs[i].path && !strcmp(c->blobs[i].path, p)) return N[k];
+  }
+  return NULL;
+}
+
 static arc_at2* open_impl(const char* dir, const arc_at2_config* c) {
   int comp = c->components;
   if (comp & ~(ARC_AT2_ASR | ARC_AT2_TAGS | ARC_AT2_LINKER | ARC_AT2_HINDI))
@@ -459,13 +477,11 @@ static arc_at2* open_impl(const char* dir, const arc_at2_config* c) {
   if (read_manifest(m, dir)) goto fail;
   m->asr_moon = asr_is_moon(dir);
   if (!comp) {   /* the default components: a model that ships no names linker (1step Arc Mini) loads without it */
-    int has = 0;
-    if (dir) {
-      snprintf(p, sizeof p, "%s/tags/linker.safetensors", dir);
-      has = file_exists(p);
+    int has = linker_file(dir, c) != NULL;
+    if (!has) {
+      eff &= ~ARC_AT2_LINKER;
+      m->linker_why = arc_strdup("this package has no names linker (tags/linker_q4.safetensors): it is an optional download");
     }
-    for (int i = 0; i < c->n_blobs && !has; ++i) has = c->blobs[i].path && !strcmp(c->blobs[i].path, "tags/linker.safetensors");
-    if (!has) eff &= ~ARC_AT2_LINKER;
   }
   m->pool = arc_pool_create(m->threads);
   if (eff & ARC_AT2_TAGS) {
@@ -477,11 +493,18 @@ static arc_at2* open_impl(const char* dir, const arc_at2_config* c) {
   }
   if (eff & ARC_AT2_LINKER) {
     snprintf(p, sizeof p, "%s/tags", dir ? dir : "");
-    if (!(m->linker = arc_at2_linker_load(p))) {
+    if ((m->linker = arc_at2_linker_load(p, linker_file(dir, c)))) {
+      m->rule = arc_at2_rule_read(arc_at2_linker_meta(m->linker, "names_rule"), arc_at2_linker_meta(m->linker, "names_search"));
+    } else if (comp) {   /* asked for by name */
       tag_err(ARC_E_MODEL);
       goto fail;
+    } else {             /* an extra: the model works without it, as if the file were absent */
+      char why[1400];
+      snprintf(why, sizeof why, "the names linker could not be read: %s; download the file again", arc_geterr());
+      m->linker_why = arc_strdup(why);
+      eff &= ~ARC_AT2_LINKER;
+      arc_clearerr();
     }
-    m->rule = arc_at2_rule_read(arc_at2_linker_meta(m->linker, "names_rule"), arc_at2_linker_meta(m->linker, "names_search"));
   }
   /* heads: what is reported (the config's list) and what is computed (that plus what the linker / Hindi read) */
   if (m->tags && c->n_heads > 0) {
@@ -597,6 +620,7 @@ void arc_at2_destroy(arc_at2* m) {
   arc_at2_hindi_free(m->hindi);
   arc_at2_list_free(m->list);
   arc_at2_linker_free(m->linker);
+  arc_free(m->linker_why);
   arc_at2_tags_free(m->tags);
   arc_pool_destroy(m->pool);
   arc_free(m->out_on);
@@ -663,6 +687,7 @@ int arc_at2_set_names(arc_at2* m, const arc_name_entry* names, int n) {
     listen_list(m, names, n);
     return 0;
   }
+  if (n > 0 && !m->linker && m->linker_why) FAIL_INT(ARC_E_STATE, "arc_at2_set_names: %s", m->linker_why);
   if (n > 0 && !m->linker) FAIL_INT(ARC_E_STATE, "arc_at2_set_names: the names linker is not loaded (ARC_AT2_LINKER in arc_at2_config.components)");
   arc_at2_list* x = n > 0 ? arc_at2_list_new(m->linker, m->pool, names, n) : NULL;
   if (n > 0 && !x) {

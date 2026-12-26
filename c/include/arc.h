@@ -926,7 +926,7 @@ void arc_at2_stream_stats(const arc_at2_stream* s, double* compute_s, double* au
  * --------------------------------------------------------------------------------------------------------------- */
 #define ARC_AT2_ASR 1      /* asr/: the streaming RNNT (ONNX Runtime): arc_at2_transcribe, arc_at2_stream_* */
 #define ARC_AT2_TAGS 2     /* tags/: the tag layer (libarc C): every head, arc_at2_tag_text / _tag_words */
-#define ARC_AT2_LINKER 4   /* tags/linker.safetensors: names linked to arc_at2_set_names' list */
+#define ARC_AT2_LINKER 4   /* tags/linker_q4.safetensors or tags/linker.safetensors: names linked to arc_at2_set_names' list */
 #define ARC_AT2_HINDI 8    /* hindi/: the Hindi line (ONNX Runtime), arc_utt_hindi */
 #define ARC_AT2_COMPONENTS_DEFAULT 0
 enum { ARC_AT2_PRECISION_AUTO = 0, ARC_AT2_PRECISION_INT8 = 1, ARC_AT2_PRECISION_FP32 = 2 };
