@@ -15,7 +15,7 @@ Library versions of the C runtime in `c/` (`ARC_VERSION`). The ABI has been 2 th
   results are identical to 1.8.2.
 
 - **Changed, for packages that ask for it:** word times of 1step Arc Full and Large. Their recogniser writes a word about 0.4 to 0.5 s after
-  it is said, and word times carried that delay. A package can now state the delay (`word_times` in `calibration.json`); libarc then
+  it is said, and word times carried that delay. A package can now state the delay, per lookahead (`word_times` in `calibration.json`); libarc then
   moves starts back and gives each word a length that fits it, in results, streams, tags and linked names. **If your app already
   subtracts a delay, stop doing so when `arc_at2_word_times(m)` returns 1** (Python: `Model.word_times_corrected`). Packages
   without the section, which is all published ones so far, keep their times. Words, tags and scores do not change.

@@ -25,6 +25,7 @@ struct arc_at2_asr {
   int sampling[2];          /* a chunk with fewer mel frames than this is not fed (NeMo's sampling_frames) */
   int first_pre;            /* pre-encode cache frames of chunk 0 (0) */
   float preemph, guard;
+  char lookahead[16];    /* the opened one */
   float tail_pad_s;         /* silence appended to each utterance before streaming (config tail_pad_s, 0.5) */
   float window[NFFT];       /* the 400-sample window centred in 512 */
   float* fb;                /* [n_mels, 257] */
@@ -75,6 +76,8 @@ static int load_tokens(arc_at2_asr* a, const char* dir) {
   return 0;
 }
 
+const char* arc_at2_asr_lookahead(const arc_at2_asr* a) { return a ? a->lookahead : ""; }
+
 arc_at2_asr* arc_at2_asr_create(const char* dir, const char* lookahead, int threads, char* err, size_t err_len) {
   arc_seterr("%s", "");
   arc_json* oc = NULL;
@@ -109,6 +112,7 @@ arc_at2_asr* arc_at2_asr_create(const char* dir, const char* lookahead, int thre
   a->tail_pad_s = (float)num(oc, "tail_pad_s", 0.5);
   const char* la = lookahead ? lookahead : arc_json_str(arc_json_get(oc, "default_lookahead"), "70,1");
   const arc_json* lk = arc_json_get(arc_json_get(oc, "lookaheads"), la);
+  snprintf(a->lookahead, sizeof a->lookahead, "%s", la);
   if (!lk) {
     arc_seterr("%s: no lookahead \"%s\"", path, la);
     goto fail;

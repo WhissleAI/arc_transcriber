@@ -678,7 +678,9 @@ arc_result* arc_at2_tag_words(arc_at2* m, const float* H, int T, const arc_ext_w
 /* Word times (1.8.3). A streaming recogniser writes a word some time after it is said, so without a correction the starts
  * of 1step Arc Full and Large are late (docs/v2/README.md has the measured figures). A package whose calibration.json
  * has a "word_times" section gets its times corrected in results and streams; a package without it keeps them as they
- * were. Tags, names and Hindi do not depend on word times. arc_at2_word_times: 1 when the times are corrected. */
+ * were. The delay depends on the lookahead: one
+ * the package has no values for is left as it is. Tags, names and Hindi do not depend on word times. arc_at2_word_times:
+ * 1 when the times are corrected with the lookahead in use. */
 int arc_at2_word_times(const arc_at2* m);
 /* The stretch of sound [*from, *to] (s) that very likely holds words first..last (inclusive) whole, for muting: wider
  * than the words' own times, on into the pauses around them, by margins measured for this model. words: ALL n words of

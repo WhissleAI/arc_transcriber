@@ -22,12 +22,14 @@
 
 /* calibration.json "word_times". A streaming recogniser writes a word some time after it is said: start_late_s is that delay.
  * Its end is only the last written piece, so an end is at least start + len_s + len_letter_s per letter. cover_*: the
- * margins of arc_at2_word_cover. All measured on speech with known word times. */
+ * margins of arc_at2_word_cover. All measured on speech with known word times, per lookahead (it changes the delay). */
 typedef struct {
+  char lookahead[16];   /* "" = whatever the lookahead (1step Arc Mini, which has none) */
   int fix, cover;       /* has a start correction / has cover margins */
   float start_late_s, end_late_s, len_s, len_letter_s;
   float before_s, after_s, pause_s;
 } word_times;
+enum { WT_MAX = 8 };
 
 struct arc_at2 {
   char* dir;              /* NULL: loaded from blobs only (no folder) */
@@ -53,7 +55,8 @@ struct arc_at2 {
   char* model_version;
   char* min_libarc;
   arc_at2_live_params live;   /* live display defaults: built in, then calibration.json "stream" */
-  word_times wt;              /* calibration.json "word_times": all 0 without it (times as the recogniser wrote them) */
+  word_times wt[WT_MAX];      /* calibration.json "word_times"; n_wt 0 without it (times as the recogniser wrote them) */
+  int n_wt;
   /* 1step Arc Mini: asr/ is a Moonshine transcript model (asr/config.json format "arc-at2-asr-moonshine"), run by libarc's
    * own C (arc_create_ex ARC_TRANSCRIPT_ONLY); the tag layer reads its encoder states pooled to 80 ms (arc_encode_frames80).
    * No ONNX Runtime needed. */
@@ -91,16 +94,32 @@ static void load_word_times(arc_at2* m, const char* dir) {
     arc_free(js);
     arc_clearerr();
   }
-  const arc_json* w = cal ? arc_json_get(cal, "word_times") : NULL;
-  if (w) {
-    m->wt = (word_times){.start_late_s = wt_num(w, "start_late_s", 2), .end_late_s = wt_num(w, "end_late_s", 2),
+  const arc_json *all = cal ? arc_json_get(cal, "word_times") : NULL, *by = arc_json_get(all, "lookahead");
+  int n = !all ? 0 : by ? (by->type == ARC_JOBJ ? by->n : 0) : 1;
+  for (int i = 0; i < n && m->n_wt < WT_MAX; ++i) {
+    const arc_json* w = by ? &by->items[i] : all;
+    word_times* o = &m->wt[m->n_wt++];
+    *o = (word_times){.start_late_s = wt_num(w, "start_late_s", 2), .end_late_s = wt_num(w, "end_late_s", 2),
                          .len_s = wt_num(w, "len_s", 1), .len_letter_s = wt_num(w, "len_letter_s", 0.5f),
                          .before_s = wt_num(w, "cover_before_s", 5), .after_s = wt_num(w, "cover_after_s", 5),
                          .pause_s = wt_num(w, "cover_pause_s", 5)};
-    m->wt.fix = m->wt.start_late_s > 0;
-    m->wt.cover = m->wt.before_s > 0 && m->wt.after_s > 0;
+    if (by) snprintf(o->lookahead, sizeof o->lookahead, "%s", by->keys[i]);
+    o->fix = o->start_late_s > 0;
+    o->cover = o->before_s > 0 && o->after_s > 0;
   }
   arc_json_free(own);
+}
+
+/* the values for the lookahead in use; NULL: not measured, times stay as they are */
+static const word_times* wt_now(const arc_at2* m) {
+  const char* la = "";
+#ifdef AT2_HAVE_ASR
+  if (m->asr) la = arc_at2_asr_lookahead((const arc_at2_asr*)m->asr);
+#endif
+  if (!la[0]) la = m->lookahead;
+  for (int i = 0; i < m->n_wt; ++i)
+    if (!m->wt[i].lookahead[0] || !strcmp(m->wt[i].lookahead, la)) return &m->wt[i];
+  return NULL;
 }
 
 static int letters(const char* t) {
@@ -116,8 +135,8 @@ static int letters(const char* t) {
  * word needs. Starts never go below `lo` (the start of the sound, or the end of the utterance before) or out of order;
  * an end never passes the next word's start or `hi` (the audio so far). The model itself never reads word times. */
 static void fix_word_times(const arc_at2* m, arc_ext_word* w, int n, float lo, float hi) {
-  const word_times* t = &m->wt;
-  if (!t->fix) return;
+  const word_times* t = wt_now(m);
+  if (!t || !t->fix) return;
   for (int i = 0; i < n; ++i) {
     w[i].start -= t->start_late_s;
     if (w[i].start < lo) w[i].start = lo;
@@ -132,15 +151,22 @@ static void fix_word_times(const arc_at2* m, arc_ext_word* w, int n, float lo, f
   }
 }
 
-int arc_at2_word_times(const arc_at2* m) { return m && m->wt.fix; }
+int arc_at2_word_times(const arc_at2* m) {
+  const word_times* t = m ? wt_now(m) : NULL;
+  if (t || !m || m->asr || m->lookahead[0]) return t && t->fix;
+  for (int i = 0; i < m->n_wt; ++i)   /* the recogniser is not open yet, so its default lookahead is not known */
+    if (m->wt[i].fix) return 1;
+  return 0;
+}
 
 int arc_at2_word_cover(const arc_at2* m, const arc_ext_word* w, int n, int first, int last, float audio_s, float* from, float* to) {
   arc_clearerr();
   if (!m || !w || !from || !to || first < 0 || last < first || last >= n)
     FAIL_INT(ARC_E_ARG, "arc_at2_word_cover: NULL argument or words %d..%d of %d", first, last, n);
-  if (!m->wt.cover) FAIL_INT(ARC_E_UNSUPPORTED, "arc_at2_word_cover: this model package has no measured margins (calibration.json word_times)");
+  const word_times* t = wt_now(m);
+  if (!t || !t->cover)
+    FAIL_INT(ARC_E_UNSUPPORTED, "arc_at2_word_cover: this model package has no measured margins for its lookahead (calibration.json word_times)");
   if (!(w[first].start >= 0) || !(w[last].end >= w[last].start)) FAIL_INT(ARC_E_ARG, "arc_at2_word_cover: the words have no times");
-  const word_times* t = &m->wt;
   float s = w[first].start, e = w[last].end;
   /* into the pause before and after (at most pause_s), and always the margin */
   float a = first > 0 ? w[first - 1].end : 0.0f, b = last + 1 < n ? w[last + 1].start : audio_s > 0 ? audio_s : e + t->pause_s;

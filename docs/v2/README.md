@@ -101,6 +101,10 @@ libarc 1.8.3 on, times are corrected when the model package says how late its re
 2.1.0 and Large published up to December 2026 have no such section: their word times stay late**, also with 1.8.3. 1step Arc Mini
 places its words on the sound itself and needs no correction.
 
+The delay depends on the lookahead, so the values are kept per lookahead, and one that was not measured is left uncorrected:
+`{"word_times": {"lookahead": {"70,1": {"start_late_s": …}, …}}}`. After `set_lookahead` or opening a stream with another
+lookahead, `word_times_corrected` answers for the new one.
+
 Share of words whose reported start or end is within 0.2 s of the true one, one-shot, on clips not used to set the correction:
 
 | | Start, meetings | Start, phone calls | Start, read speech | End, meetings | End, phone calls | End, read speech |
@@ -108,10 +112,14 @@ Share of words whose reported start or end is within 0.2 s of the true one, one-
 | Mini | 91 % | 95 % | 93 % | 86 % | 87 % | 88 % |
 | Full, as published | 2 % | 0 % | 2 % | 22 % | 11 % | 19 % |
 | Full, corrected | 93 % | 94 % | 96 % | 86 % | 94 % | 97 % |
+| Full 70,6, corrected | 93 % | 94 % | 96 % | 86 % | 94 % | 95 % |
+| Full 70,1, corrected | 93 % | 90 % | 97 % | 86 % | 91 % | 95 % |
 | Large, as published | 1 % | 3 % | 2 % | 18 % | 19 % | 25 % |
 | Large, corrected | 77 % | 69 % | 74 % | 75 % | 70 % | 75 % |
+| Large 70,6, corrected | 80 % | 69 % | 74 % | 80 % | 70 % | 74 % |
 
-Uncorrected starts are late by about 0.4 s (Full) and 0.5 s (Large). Only words that the recogniser got right are counted (351 to 717 per
+Rows without a lookahead are for the package's default. Uncorrected starts are late by about 0.45 s (Full) and 0.5 s (Large; 0.4 s
+with 70,6). Only words that the recogniser got right are counted (351 to 717 per
 cell). True times: hand-made for the meetings; for phone calls and read speech from a separate alignment program, which was checked
 against the hand-made ones. Times in a stream are the same as one-shot, apart from a few clips where the words themselves differ.
 
@@ -124,7 +132,7 @@ ws = [w for u in r.utterances for w in u.words]           # all words, in order
 a, b = m.word_cover(ws, 3, 5, audio_s=seconds)            # hides words 3 to 5; UnsupportedError: no measured margins
 ```
 
-On the same clips it held 97.5 to 99.8 % of the words whole, but only 84 to 92 % of words longer than 0.6 s, and it hides 0.9 to 1.1 s
+On the same clips it held 97.5 to 99.8 % of the words whole, but only 84 to 92 % of words longer than 0.6 s, and it hides 0.8 to 1.1 s
 of other sound per word. It is no guarantee: words that were misheard or missed are not found at all. For private details, have a
 person check the result.
 

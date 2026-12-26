@@ -75,6 +75,33 @@ def test_live_display_unchanged(two):
     assert out[0] == out[1] and any(e[0] == "tags" for e in out[0])
 
 
+def test_per_lookahead(tmp_path):
+    """the delay depends on the lookahead: only a measured one is corrected"""
+    if MOON:
+        pytest.skip("1step Arc Mini has no lookahead")
+    src = Path(arc_at2.resolve_model(MODEL))
+    for f in src.iterdir():
+        if f.name != "calibration.json":
+            os.symlink(f, tmp_path / f.name)
+    (tmp_path / "calibration.json").write_text(json.dumps(
+        {"format": "arc-at2-calibration", "version": 1, "paths": {}, "word_times": {"lookahead": {"70,6": LATE}}}))
+    x = arc_at2.read_wav(WAV)[: 6 * 16000]
+    for comps in (["asr", "tags"], ["asr"]):   # with and without the tag layer
+        with arc_at2.Model(tmp_path, components=comps, threads=2, lookahead="70,1") as m:
+            assert not m.word_times_corrected
+            w = [v for u in m.transcribe(x).utterances for v in u.words]
+            with pytest.raises(arc_at2.UnsupportedError):
+                m.word_cover(w, 0)
+            m.set_lookahead("70,6")
+            assert m.word_times_corrected
+            v = m.transcribe(x).utterances[0].words
+            assert m.word_cover(v, 0, audio_s=6)[1] > v[0].end
+            with arc_at2.Model(src, components=comps, threads=2, lookahead="70,6") as o:
+                raw = o.transcribe(x).utterances[0].words
+            assert [a.text for a in raw] == [b.text for b in v]
+            assert v[-1].start == pytest.approx(raw[-1].start - 0.4, abs=1e-3)
+
+
 def test_cover(two):
     old, new = two
     w, _, dur = words(new, False)
