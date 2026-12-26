@@ -1314,6 +1314,8 @@ struct arc_at2_stream {
   arc_seg* seg;
   int nfr;              /* 100 ms frames fed to the segmenter */
   double next_partial;
+  double next_hindi;    /* hindi = LIVE: stream time of the next live translation */
+  char* hi_text;        /* the words the last live translation read */
 };
 
 static void free_strs(char** v, int n) {
@@ -1349,6 +1351,31 @@ static char* join_strs(char** v, int n) {
     strcat(t, v[i]);
   }
   return t;
+}
+
+/* one more live re-translation (hi; NULL: none). LA-2: commit the prefix two consecutive updates agree on, never retracting
+ * what is committed. Returns the committed prefix (malloc'd). */
+static char* la_update(arc_at2_stream* s, const char* hi) {
+  char** cur = NULL;
+  int nc = hi ? arc_split_words(hi, &cur) : 0;
+  if (s->prev) {
+    int k = 0;
+    while (k < s->n_prev && k < nc && !strcmp(s->prev[k], cur[k])) k++;
+    int ok = 1;
+    for (int i = 0; i < s->n_comm && ok; ++i) ok = i < nc && !strcmp(s->comm[i], cur[i]);
+    if (k > s->n_comm && ok) {
+      free_strs(s->comm, s->n_comm);
+      s->comm = arc_malloc(sizeof(char*) * (size_t)(k + 1));
+      for (int i = 0; i < k; ++i) s->comm[i] = arc_strdup(cur[i]);
+      s->n_comm = k;
+    }
+  }
+  free_strs(s->prev, s->n_prev);
+  s->prev = arc_malloc(sizeof(char*) * (size_t)(nc + 1));
+  for (int i = 0; i < nc; ++i) s->prev[i] = arc_strdup(cur[i]);
+  s->n_prev = nc;
+  arc_free_words(cur, nc);
+  return join_strs(s->comm, s->n_comm);
 }
 
 void arc_at2_stream_stats(const arc_at2_stream* s, double* compute_s, double* audio_s) {
@@ -1491,29 +1518,7 @@ static void live(arc_at2_stream* s, const uwords* u) {
   arc_result* r = tag_open(s, u, want_hi ? 1 : -1, 1);
   float ms = (float)(arc_time_ms() - t);
   const char* hi = want_hi && r ? arc_utt_hindi(r, 0) : NULL;
-  char* stable = NULL;
-  if (want_hi) {
-    char** cur = NULL;
-    int nc = hi ? arc_split_words(hi, &cur) : 0;
-    if (s->prev) {   /* LA-2: commit the prefix two consecutive updates agree on, never retracting what is committed */
-      int k = 0;
-      while (k < s->n_prev && k < nc && !strcmp(s->prev[k], cur[k])) k++;
-      int ok = 1;
-      for (int i = 0; i < s->n_comm && ok; ++i) ok = i < nc && !strcmp(s->comm[i], cur[i]);
-      if (k > s->n_comm && ok) {
-        free_strs(s->comm, s->n_comm);
-        s->comm = arc_malloc(sizeof(char*) * (size_t)(k + 1));
-        for (int i = 0; i < k; ++i) s->comm[i] = arc_strdup(cur[i]);
-        s->n_comm = k;
-      }
-    }
-    free_strs(s->prev, s->n_prev);
-    s->prev = arc_malloc(sizeof(char*) * (size_t)(nc + 1));
-    for (int i = 0; i < nc; ++i) s->prev[i] = arc_strdup(cur[i]);
-    s->n_prev = nc;
-    arc_free_words(cur, nc);
-    stable = join_strs(s->comm, s->n_comm);
-  }
+  char* stable = want_hi ? la_update(s, hi) : NULL;
   emit(s, ARC_AT2_OUT_LIVE, u, r, hi, stable, ms);
   if (s->tags_every_s >= 0) {   /* the same read-out serves as this push's TAGS update */
     tags_emit(s, u, r, ms);
@@ -1585,11 +1590,11 @@ static void after_push(arc_at2_stream* s) {
 
 /* ------------------------------------------------------------------ 1step Arc Mini streams (Moonshine ASR) */
 static void moon_emit(arc_at2_stream* s, int kind, const arc_ext_word* ew, int nw, const char* text, const arc_result* r,
-                      float ms) {
+                      const char* stable, float ms) {
   if (!s->c.on_output) return;
   const char* hi = r ? arc_utt_hindi(r, 0) : NULL;
   arc_at2_stream_out o = {.kind = kind, .id = s->utt, .text = text, .words = ew, .n_words = nw, .r = r, .hindi = hi,
-                          .hindi_stable = hi, .audio_s = (float)(s->fed / 16000.0), .ms = ms};
+                          .hindi_stable = stable ? stable : hi, .audio_s = (float)(s->fed / 16000.0), .ms = ms};
   if (nw) o.start = ew[0].start, o.end = ew[nw - 1].end;
   s->c.on_output(&o, s->c.user);
 }
@@ -1606,6 +1611,46 @@ static char* join_ext(const arc_ext_word* ew, int nw) {
   return t;
 }
 
+#define MOON_HINDI_EVERY_S 1.0   /* never translate the open utterance more often than this, whatever live_every_s is */
+
+/* a new utterance starts: nothing translated, nothing committed */
+static void moon_hindi_reset(arc_at2_stream* s) {
+  la_reset(s);
+  arc_free(s->hi_text);
+  s->hi_text = NULL;
+  s->next_hindi = 0;
+}
+
+/* hindi = LIVE: after a PARTIAL, translate the open utterance (its words and sound, greedy) and emit LIVE with the prefix
+ * two updates agree on. Skipped when the words are those of the last translation, or when it is not due yet. */
+static void moon_live_hindi(arc_at2_stream* s, const float* pcm, size_t n, const arc_ext_word* ew, int nw, const char* text, float off) {
+  if (s->c.hindi != ARC_AT2_HINDI_LIVE || !s->m->hindi || !s->m->tags) return;
+  double now = s->fed / 16000.0;
+  if (now < s->next_hindi || (s->hi_text && !strcmp(s->hi_text, text))) return;
+  double t0 = arc_time_ms();
+  int T = 0, D = 0;
+  float* H = arc_encode_frames80(at2_moon(s->m), pcm, n, &T, &D);   /* closer to the final Hindi than the words alone */
+  if (!H) T = 0;
+  wtime* ws = arc_malloc(sizeof(wtime) * (size_t)(nw + 1));
+  for (int i = 0; i < nw; ++i) ws[i] = (wtime){ew[i].text, ew[i].start, ew[i].end};
+  arc_options o;
+  memset(&o, 0, sizeof o);
+  o.names = !s->c.no_names;
+  o.events = !s->c.no_events;
+  o.trunk = 1;
+  arc_result* r = run_ex(s->m, H, NULL, T, ws, nw, text, off, H ? off + T * 0.08f : ew[nw - 1].end, &o, 1, NULL);
+  arc_free(ws);
+  arc_free_floats(H);
+  if (!r) return;
+  char* stable = la_update(s, arc_utt_hindi(r, 0));
+  moon_emit(s, ARC_AT2_OUT_LIVE, ew, nw, text, r, stable, (float)(arc_time_ms() - t0));
+  arc_free(stable);
+  arc_result_free(r);
+  arc_free(s->hi_text);
+  s->hi_text = arc_strdup(text);
+  s->next_hindi = now + MOON_HINDI_EVERY_S;
+}
+
 /* decode stream samples [a, b) (clipped to what is kept) as one utterance; final: also tag it and emit FINAL */
 static void moon_utt(arc_at2_stream* s, long a, long b, int final) {
   if (a < s->base) a = s->base;
@@ -1620,7 +1665,8 @@ static void moon_utt(arc_at2_stream* s, long a, long b, int final) {
   arc_ext_word* ew = moon_ext(t, off, &nw);
   char* text = join_ext(ew, nw);
   if (!final) {
-    if (nw) moon_emit(s, ARC_AT2_OUT_PARTIAL, ew, nw, text, NULL, 0);
+    if (nw) moon_emit(s, ARC_AT2_OUT_PARTIAL, ew, nw, text, NULL, NULL, 0);
+    if (nw) moon_live_hindi(s, pcm, (size_t)(b - a), ew, nw, text, off);
   } else if (nw) {
     double t0 = arc_time_ms();
     arc_result* r = NULL;
@@ -1636,7 +1682,7 @@ static void moon_utt(arc_at2_stream* s, long a, long b, int final) {
       r = run_ex(s->m, H, NULL, T, ws, nw, text, off, off + T * 0.08f, &o, hb, NULL);
       arc_free(ws);
     }
-    moon_emit(s, ARC_AT2_OUT_FINAL, ew, nw, text, r, (float)(arc_time_ms() - t0));
+    moon_emit(s, ARC_AT2_OUT_FINAL, ew, nw, text, r, NULL, (float)(arc_time_ms() - t0));
     arc_result_free(r);
     s->utt++;
   }
@@ -1651,6 +1697,7 @@ static void moon_close(arc_at2_stream* s, int f0, int f1) {
   long pad = (long)(s->m->moon->pad_s * 16000);
   long a = (long)f0 * 1600 - pad, b = (long)(f1 + 1) * 1600 + pad;
   moon_utt(s, a < 0 ? 0 : a, b, 1);
+  moon_hindi_reset(s);
   long keep = (long)(f1 + 1) * 1600 - pad;
   if (keep > s->base) {
     long d = keep - s->base;
@@ -1867,6 +1914,7 @@ int arc_at2_stream_finish(arc_at2_stream* s) {
 void arc_at2_stream_close(arc_at2_stream* s) {
   if (!s) return;
   if (s->moon) {
+    moon_hindi_reset(s);
     arc_seg_free(s->seg);
     arc_free(s->buf);
     if (s->m && s->m->n_streams > 0) s->m->n_streams--;

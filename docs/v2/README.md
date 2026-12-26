@@ -146,6 +146,39 @@ c.components = ARC_AT2_ASR | ARC_AT2_TAGS | ARC_AT2_HINDI; c.hindi_beam = 1;
 /* ... */ const char* hi = arc_utt_hindi(r, 0);
 ```
 
+Typed text works the same way. Every `tag_text` or `tag_words` call on a model opened with Hindi returns the Hindi line
+(not while a stream is open on that model):
+
+```python
+m = arc_at2.Model(MODEL, components=["tags", "hindi"])
+print(m.tag_text("I will call you at five").utterance.hindi)
+```
+
+#### Live Hindi
+
+`hindi="live"` gives Hindi that grows while someone is speaking (1step Arc Large; 1step Arc Mini from libarc 1.8.3):
+
+```python
+m = arc_at2.Model(MODEL, components=["asr", "tags", "hindi"])
+with m.stream(hindi="live") as s:
+    for ev in s.feed(chunks):
+        if ev.kind == "live":     # the open utterance: ev.hindi may still change, ev.hindi_stable will not
+            show(ev.id, ev.hindi_stable, ev.hindi)
+        elif ev.kind == "final":  # replaces the live line with the same ev.id
+            show(ev.id, ev.hindi, ev.hindi)
+```
+
+In C, set `.hindi = ARC_AT2_HINDI_LIVE` and read `hindi` and `hindi_stable` of the `ARC_AT2_OUT_LIVE` records.
+
+- `hindi_stable` is the beginning on which two translations in a row agreed. It never changes until the final. The final line is a
+  new, better translation, and may word that part differently.
+- The final line is the same as with `hindi="final"`.
+- 1step Arc Mini translates only when the words have changed, and at most once a second. The words come first: each `live` record
+  follows the `partial` record with the same words.
+- A live translation runs inside `push`, so the next `push` waits for it. On an Apple M3 Pro with 2 threads and 1step Arc Mini 2.1.0
+  it took 96 ms (median) and 302 ms (95th percentile). Per second of speech, live Hindi took 0.63 s of processor time in all,
+  against 0.41 s with Hindi on finals only.
+
 ### 5. Typed text, without ONNX Runtime
 
 The tag layer and the linker are libarc's own C. Typed text, or another recogniser's words, need no ONNX Runtime and

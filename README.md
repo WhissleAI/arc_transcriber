@@ -16,7 +16,7 @@ It runs on your own machine. English speech, 16 kHz mono. Weights are on
 | download | 0.73 GB, of which 0.58 GB is Hindi | 0.67 GB | 1.6 GB |
 | choose it for | laptops and on-device apps | most apps | best transcript, on 8+ cores |
 | links names to your list | no | yes | yes |
-| Hindi translation line | yes | no | yes |
+| Hindi translation line | yes; live from libarc 1.8.3 | no | yes, also live |
 | needs ONNX Runtime | only for Hindi | yes | yes |
 
 Accuracy, speed and weak spots for each model are on the

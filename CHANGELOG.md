@@ -10,6 +10,10 @@ Library versions of the C runtime in `c/` (`ARC_VERSION`). The ABI has been 2 th
 - New: `arc_voiced_seconds` (Python: `arc_at2.voiced_seconds`), seconds of voiced sound in a clip, without a model. On silence and
   noise the voice heads give confident answers; use this to wait for enough speech before showing them.
 
+- New: live Hindi for 1step Arc Mini. `hindi = ARC_AT2_HINDI_LIVE` (Python: `stream(hindi="live")`) now sends `LIVE` records with
+  `hindi` and `hindi_stable` while someone is speaking. Before, Mini gave Hindi only on finals. With Hindi off or on finals only,
+  results are identical to 1.8.2.
+
 ## 1.8.2 (2026-12-24)
 
 - Text handling no longer depends on the system locale: under a UTF-8 locale, words with accented or other non-ASCII letters could

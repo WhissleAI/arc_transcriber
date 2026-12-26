@@ -98,7 +98,7 @@ arc_at2_stream_close(s);
 Config: `lookahead`, `endpoint_ms` (640), `max_utt_s` (25), `hindi` (`ARC_AT2_HINDI_OFF` / `_FINAL` / `_LIVE`),
 `hindi_beam`, `live_every_s` (1.0), `live_tags`, `tags_every_ms` (0 = auto, < 0 = off), `no_names`, `no_events`,
 `on_output`, `user`. Records: `ARC_AT2_OUT_PARTIAL` (words so far), `_TAGS` (provisional tags with per-word
-`stable`), `_LIVE` (provisional tags and Hindi with a committed prefix), and `_FINAL` (`r`: the utterance's result).
+`stable`), `_LIVE` (provisional tags and Hindi with a committed prefix; [live Hindi](README.md#live-hindi)), and `_FINAL` (`r`: the utterance's result).
 Pointers in a record are valid only during the callback.
 
 ## Errors
