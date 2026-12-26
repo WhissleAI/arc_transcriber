@@ -19,7 +19,7 @@ def model():
 
 
 def run(m, hindi, **kw):
-    x = arc_at2.read_wav(WAV)[: 12 * 16000]
+    x = arc_at2.read_wav(WAV)   # all of it: on Large two updates in a row first agree after 12 s
     with m.stream(hindi=hindi, tags_every_ms=-1, **kw) as s:
         return list(s.feed(x[i:i + 1600] for i in range(0, x.size, 1600)))
 

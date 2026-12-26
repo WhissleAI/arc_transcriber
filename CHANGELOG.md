@@ -19,7 +19,7 @@ Library versions of the C runtime in `c/` (`ARC_VERSION`). The ABI has been 2 th
 - Experimental, off by default: `arc_at2_set_listen` (Python: `Model.set_listen`), 1step Arc Mini only, for medicine lists. Finished
   utterances are read a second time with the list in mind; finds are links beside the unchanged transcript.
 
-## 1.8.3 (candidate, not released)
+## 1.8.3 (2026-12-26)
 
 - New: `arc_at2_set_sound_only` (Python: `Model.set_sound_only`). The named heads are read from the sound alone, by a second pass of
   the tag layer without the words. Off by default; when off, results are identical to 1.8.2.
@@ -41,6 +41,9 @@ Library versions of the C runtime in `c/` (`ARC_VERSION`). The ABI has been 2 th
 - Fixed: a damaged names linker file could make the library read outside its memory (1.8.0 to 1.8.2). It took a
   `tags/linker.safetensors` with values that are not numbers, and a names list. Such a file is now refused: at opening, or by
   `arc_at2_set_names` if the damage is in the large name table. Intact files are not affected; their results are the same.
+- Fixed: 1step Arc Full and Large did not open from a folder of symbolic links, such as the Hugging Face cache, with ONNX Runtime
+  1.24 or later ("External data path ... escapes model directory"). The prebuilt release has 1.23.2 and was not affected, nor was 1step
+  Arc Mini.
 
 ## 1.8.2 (2026-12-24)
 
