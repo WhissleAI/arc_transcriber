@@ -18,10 +18,16 @@ Library versions of the C runtime in `c/` (`ARC_VERSION`). The ABI has been 2 th
   if the file were absent, and `arc_at2_set_names` fails with the reason. Asked for by name (`ARC_AT2_LINKER`), it is still an error.
 - **Fixed: wrong numbers in the Hindi line.** Phone numbers, card numbers, ticket numbers, amounts and years could come out with
   digits changed, dropped or added. Every number of the English is now put into the Hindi digit for digit, whether it was written
-  ("555-015-2601") or said ("double five five", "oh"), and a last check compares the numbers of both lines, both ways. **If they do
+  ("555-015-2601") or said ("double five five", "oh", "eighty eight oh three"), and a last check compares the numbers of both lines, both ways. **If they do
   not agree, that sentence has no Hindi**, and `arc_utt_hindi_why` (Python: `utterance.hindi_why`) says why. So an app must be ready for a
   sentence without Hindi. Live Hindi follows the same rule and never marks part of a number as stable. Sentences without a number
-  come out exactly as in 1.8.3. The order of separate numbers is not checked, because Hindi often turns it round.
+  come out exactly as in 1.8.3. The order of separate numbers is not checked, because Hindi often turns it round. A number said in
+  groups keeps them ("forty two seventeen" is "42 17"); a year stays one number (1995). Measured with 1step Arc Mini 2.1.0: in 1,050
+  made-up numbers of 2 to 8 groups (tens, teens, single digits, "oh", "zero", hundreds, "double" / "triple", with and without pauses)
+  all digits were right in 1,031 and 19 sentences had no Hindi (1.8.3: 212 right). On 150 ordinary test sentences the score fell from
+  65.05 to 63.71 chrF, mostly because 3 of them have no Hindi now; these sentences were run twice while the rules were made.
+- Fixed: several tables of the names linker were built at first use without a lock. Two engines on two threads could both build them, and
+  a first search or link could read a half-made table. `make tsan` runs the test for it under the thread sanitizer.
 - Changed: a names linker file with a scale of 0 or less is refused. An unreadable link in a model folder is reported as "is there
   but cannot be opened" instead of as missing.
 - Experimental, off by default: `arc_at2_set_listen` (Python: `Model.set_listen`), 1step Arc Mini only, for medicine lists. Finished

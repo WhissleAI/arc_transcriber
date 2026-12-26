@@ -516,51 +516,232 @@ static int scale_word(const char* w) {
   return r;
 }
 
-/* the run of digits that starts at word i: a phone or card number, a code. Returns the word after it (i: none here). */
-static int digit_run(const char* const* w, int n, int i, char* text, size_t cap) {
-  char b[256], cur[1024] = "";
-  size_t k = 0;
-  int j = i, nd = 0, end = i, times = 0, written = 0, sep = 0, prev = D_NONE, doubled = 0;
-  while (j < n) {
-    int x = 1, j0 = j, kind = digit_word(w[j], b, sizeof b, &times);
-    if (kind == D_TIMES) {
-      if (j + 1 >= n || word_tail(w[j])) break;
-      x = times;
-      kind = digit_word(w[j + 1], b, sizeof b, &times);
-      if ((kind != D_SPOKEN && kind != D_OH && kind != D_WRITTEN) || strlen(b) != 1) break;
-      j++;
-    } else if (kind == D_OH && nd == 0) {   /* "oh" opens a number only right before a digit */
-      char b2[256];
-      if (j + 1 >= n || word_tail(w[j]) || digit_word(w[j + 1], b2, sizeof b2, &times) == D_NONE) break;
-    } else if (kind == D_NONE) {
-      if (nd && sep == 0 && prev == D_SPOKEN && is_word(w[j], "point") && !word_tail(w[j]) && j + 1 < n && !strchr(cur, '.') &&
-          digit_word(w[j + 1], b, sizeof b, &times) == D_SPOKEN && k + 2 < sizeof cur) {
-        cur[k++] = '.', cur[k] = 0;
-        j++;
-        continue;
-      }
-      break;
-    }
-    if (nd && kind == D_WRITTEN && sep == 1 && prev == D_WRITTEN) break;                /* "in 2019, 2020": two numbers */
-    if ((kind != D_WRITTEN || nd) && j + 1 < n && !word_tail(w[j]) && scale_word(w[j + 1]) >= 0) break;   /* "... five hundred" */
-    size_t l = strlen(b);
-    if (k + 3 + l * (size_t)x >= sizeof cur) break;
-    if (nd && sep == 1) cur[k++] = strchr(tail_of(w[j0 - 1]), ',') ? ',' : '-';
-    if (nd && ((sep == 1 && cur[k - 1] == ',') || (sep == 0 && (kind == D_WRITTEN || prev == D_WRITTEN)))) cur[k++] = ' ';
-    for (int q = 0; q < x; ++q) memcpy(cur + k, b, l), k += l;
-    cur[k] = 0;
-    for (size_t q = 0; q < l; ++q) nd += (b[q] >= '0' && b[q] <= '9') * x;
-    written |= kind == D_WRITTEN;
-    doubled |= x > 1;
-    prev = kind;
-    sep = word_tail(w[j]);
-    end = ++j;
-    if (sep == 2) break;
+/* "oh" that is no digit: "twenty five oh my god" */
+static int exclaims(const char* const* w, int n, int i) {
+  static const char* const X[] = {"my", "yeah", "yes", "no", "well", "god", "boy", "dear", "wow", "man", "okay", "ok", "sorry",
+                                  "i", "i'm", "i've", "so", "really", "right", "please", "wait", "that's", "it's", "you", "we", "what", "but"};
+  int row = 0;   /* "... one nine oh six five oh so please": the last digit of a row, not "oh so" */
+  for (int j = i - 1; j >= 0 && !word_tail(w[j]); --j) {
+    char b[256];
+    int x, d = digit_word(w[j], b, sizeof b, &x);
+    if (d != D_SPOKEN && d != D_OH) break;
+    row += (int)strlen(b);
   }
-  if (end == i || !(nd >= 3 || written || doubled) || k >= cap) return i;
-  while (k && strchr(".,- ", cur[k - 1])) cur[--k] = 0;
-  snprintf(text, cap, "%s", cur);
-  return end;
+  if (i + 1 >= n) return 0;
+  for (size_t k = 0; k < (row >= 3 ? 13 : sizeof X / sizeof *X); ++k)
+    if (is_word(w[i + 1], X[k])) return 1;
+  return 0;
+}
+
+/* "oh oh" in the middle of a sentence, at its second word: zeros or an exclamation, nobody can tell */
+static int oh_oh(const char* const* w, int n, int i) {
+  if (i < 1 || w[i - 1][0] != 'o' || !(is_word(w[i], "oh") || is_word(w[i], "o")) || exclaims(w, n, i)) return 0;
+  int j = i - 1;   /* the first of them */
+  while (j >= 0 && (is_word(w[j], "oh") || is_word(w[j], "o")) && word_tail(w[j]) < 2) j--;
+  return j < i - 1 && (j < 0 || !*tail_of(w[j]));
+}
+
+/* ---- numbers said in groups: phone and card numbers, codes, years ("forty two seventeen eighty eight oh three") */
+enum { T_DIG, T_OH, T_TEEN, T_TENS, T_HUND, T_BIG, T_TIMES, T_AND, T_POINT, T_WRIT };
+typedef struct {
+  int kind, v, word, tail;   /* tail: what follows it (word_tail); 0 inside a hyphenated word */
+} ntok;
+#define N_TOK 256
+/* the number words from word i on as tokens; "forty-five" is two */
+static int ntoks(const char* const* w, int n, int i, ntok* t) {
+  int nt = 0;
+  for (; i < n && nt < N_TOK - 40; ++i) {
+    char b[256];
+    int x = 0, first = nt, tl = word_tail(w[i]);
+    if (has_digit(w[i])) {
+      if (digit_word(w[i], b, sizeof b, &x) != D_WRITTEN) break;
+      t[nt++] = (ntok){T_WRIT, 0, i, tl};
+    } else {
+      char* l = core_low(w[i]);
+      int ok = *l != 0;
+      for (char *p = l, *q; p && ok; p = q) {
+        q = strchr(p, '-');
+        if (q) *q++ = 0;
+        int u = unit_of(p), d = tens_of(p), alone = p == l && !q;
+        ntok k = {T_DIG, u, i, 0};
+        if (u >= 10) k.kind = T_TEEN;
+        else if (u >= 0) k.kind = T_DIG;
+        else if (d > 0) k.kind = T_TENS, k.v = d;
+        else if (!strcmp(p, "oh") || !strcmp(p, "o")) k.kind = T_OH, k.v = 0;
+        else if (!strcmp(p, "hundred")) k.kind = T_HUND;
+        else if (scale_of(p) > 0) k.kind = T_BIG;
+        else if (alone && (!strcmp(p, "double") || !strcmp(p, "triple"))) k.kind = T_TIMES, k.v = *p == 'd' ? 2 : 3;
+        else if (alone && !strcmp(p, "and")) k.kind = T_AND;
+        else if (alone && !strcmp(p, "point")) k.kind = T_POINT;
+        else ok = 0;
+        if (ok && nt - first < 32) t[nt++] = k;
+        else ok = 0;
+      }
+      arc_free(l);
+      if (!ok) {
+        nt = first;
+        break;
+      }
+      t[nt - 1].tail = tl;
+    }
+    if (tl == 2) break;
+  }
+  return nt;
+}
+/* one group from token k: G_ROW digits said one by one ("five", "oh", "double five"), G_NUM a number of 10 and more
+ * ("forty two", "eight hundred"), G_WRIT. Returns the token after it, 0: none (or a thousand and more: no code) */
+enum { G_ROW = 1, G_NUM, G_WRIT };
+static int group_at(const char* const* w, const ntok* t, int nt, int k, char* o, size_t cap, int* kind) {
+  int k0 = k, v = 0;
+  *kind = G_ROW;
+  if (t[k].kind == T_WRIT) {
+    int x;
+    *kind = G_WRIT;
+    if (digit_word(w[t[k].word], o, cap, &x) != D_WRITTEN || (k + 1 < nt && !t[k].tail && (t[k + 1].kind == T_BIG || t[k + 1].kind == T_HUND))) return 0;
+    return k + 1;
+  }
+  if (t[k].kind == T_TIMES) {
+    if (k + 1 >= nt || t[k].tail) return 0;
+    int x = t[k].v;
+    if (t[++k].kind == T_WRIT) {
+      size_t a, c;
+      written_cut(w[t[k].word], &a, &c);
+      if (c != 1) return 0;
+      v = w[t[k].word][a] - '0';
+      if (v < 0 || v > 9) return 0;
+    } else if (t[k].kind == T_DIG || t[k].kind == T_OH) v = t[k].v;
+    else return 0;
+    for (int q = 0; q < x; ++q) o[q] = (char)('0' + v);
+    o[x] = 0;
+    return k + 1;
+  }
+  if (t[k].kind != T_DIG && t[k].kind != T_OH && t[k].kind != T_TEEN && t[k].kind != T_TENS) return 0;
+  v = t[k].v;
+  if (t[k].kind == T_TENS && !t[k].tail && k + 1 < nt && t[k + 1].kind == T_DIG && t[k + 1].v) v += t[++k].v;
+  if (t[k0].kind != T_OH && v && !t[k].tail && k + 1 < nt && t[k + 1].kind == T_HUND) {
+    v *= 100, k++;
+    int j = k + 1;
+    if (!t[k].tail && j < nt && t[j].kind == T_AND && !t[j].tail && j + 1 < nt) j++;
+    if (!t[k].tail && j < nt && (t[j].kind == T_TENS || t[j].kind == T_TEEN || (t[j].kind == T_DIG && t[j].v))) {
+      int a = t[j].v, e = j;
+      if (t[j].kind == T_TENS && !t[j].tail && j + 1 < nt && t[j + 1].kind == T_DIG && t[j + 1].v) a += t[++e].v;
+      /* "eight hundred five five five": 800, 555 */
+      int more = t[j].kind == T_DIG && !t[j].tail && j + 1 < nt && t[j + 1].kind != T_AND && t[j + 1].kind != T_POINT && t[j + 1].kind != T_BIG;
+      if (!more) v += a, k = e;
+    }
+  }
+  if (k + 1 < nt && !t[k].tail && (t[k + 1].kind == T_BIG || t[k + 1].kind == T_HUND)) return 0;
+  if (k + 2 < nt && !t[k].tail && t[k + 1].kind == T_AND && t[k + 2].kind == T_BIG) return 0;
+  *kind = v >= 10 ? G_NUM : G_ROW;
+  snprintf(o, cap, "%d", v);
+  return k + 1;
+}
+
+/* "at six thirty", "ten fifteen pm" (words [a, b)): a time of day, although the num head does not say so */
+static int said_as_time(const char* const* w, int n, int a, int b) {
+  static const char* const BEFORE[] = {"at", "by", "until", "till", "around", "since"};
+  static const char* const AFTER[] = {"am", "pm", "a.m", "p.m", "o'clock"};
+  static const char* const NOT[] = {"dollars", "dollar", "bucks", "pounds", "euros", "cents", "a", "an", "per", "percent", "degrees", "each", "apiece"};
+  int more = b < n && !*tail_of(w[b - 1]);
+  for (size_t k = 0; more && k < sizeof AFTER / sizeof *AFTER; ++k)
+    if (is_word(w[b], AFTER[k])) return 1;
+  for (size_t k = 0; more && k < sizeof NOT / sizeof *NOT; ++k)
+    if (is_word(w[b], NOT[k])) return 0;
+  for (size_t k = 0; a > 0 && !*tail_of(w[a - 1]) && k < sizeof BEFORE / sizeof *BEFORE; ++k)
+    if (is_word(w[a - 1], BEFORE[k])) return 1;
+  return 0;
+}
+
+/* The number that starts at word i when it is said in groups or digit by digit, or written: the word after it and its text.
+ * i: none here (then it is one plain number, or no number). Digits come out exactly as said, in their groups: a comma or a
+ * dash where the speaker paused, a space between groups, together when said one by one ("42 17 88 03"). A year ("nineteen
+ * ninety five") and "six fifty" are one group. clock: the words are tagged as a time ("twelve oh six": 12:06). */
+static int code_at(const char* const* w, int n, int i, int clock, char* text, size_t cap) {
+  ntok* t = arc_malloc(N_TOK * sizeof *t);
+  char (*g)[256] = arc_malloc(64 * sizeof *g);
+  int gk[64], gs[64], ng = 0, nt = ntoks(w, n, i, t);   /* gs: its segment (between two pauses) */
+  int strong[64] = {0}, code[64] = {0}, wend[64], dash[64], nseg = 0, rows = 1, nd = 0, ret = i;
+  int k = 0, seg0 = 0, times = 0, oh = 0;
+  if (nt && t[0].kind == T_OH) {   /* "Oh, five people", "Oh two people": no digit */
+    int cap_ = strpbrk(w[i], "O") != NULL;
+    if ((t[0].tail && cap_) || nt < 2 || (!t[0].tail && ( t[1].kind == T_BIG || t[1].kind == T_HUND || t[1].kind == T_AND || t[1].kind == T_POINT || t[1].kind == T_WRIT))) nt = 0;
+    else if (cap_ && (nt < 3 || (t[1].kind != T_DIG && t[1].kind != T_OH && t[1].kind != T_TIMES) || t[1].tail || t[2].kind > T_TENS)) nt = 0;
+  }
+  int only_oh = 1;   /* nothing but "oh": left to the check */
+  for (int q = 0; q < nt; ++q) only_oh &= t[q].kind == T_OH;
+  if (only_oh) nt = 0;
+  while (k < nt && ng < 63 && nseg < 63) {
+    int kind, is_oh = t[k].kind == T_OH, e = 0;
+    if (t[k].kind == T_POINT && ng > seg0 && gk[ng - 1] == G_ROW && !t[k].tail && k + 1 < nt && t[k + 1].kind == T_DIG && !strchr(g[ng - 1], '.')) {
+      strcat(g[ng - 1], ".");
+      k++;
+      continue;
+    }
+    if (is_oh && ng && exclaims(w, n, t[k].word)) break;
+    char* o = g[ng];
+    e = group_at(w, t, nt, k, o, 200, &kind);
+    if (!e) break;
+    if (kind == G_WRIT && ng && ng == seg0 && gk[ng - 1] == G_WRIT) break;   /* "in 2019, 2020": two numbers */
+    /* a group may not end inside a hyphenated word that goes on with something else */
+    if (kind == G_ROW && ng > seg0 && gk[ng - 1] == G_ROW && strlen(g[ng - 1]) + strlen(o) < 200) strcat(g[ng - 1], o);
+    else gk[ng] = kind, gs[ng] = nseg, ng++;
+    rows &= kind == G_ROW;
+    nd += kind == G_ROW ? (int)strlen(o) : 0;
+    times |= t[k].kind == T_TIMES;
+    oh |= is_oh && (k || !t[k].tail);
+    k = e;
+    int tl = t[k - 1].tail, last = k >= nt || tl;
+    if (!last && t[k].kind == T_AND) last = 1;
+    wend[nseg] = t[k - 1].word + 1;
+    int c = ng - seg0;
+    strong[nseg] = times || oh || c >= 3 || (gk[seg0] == G_ROW && strlen(g[seg0]) >= 3) || (gk[ng - 1] == G_ROW && strlen(g[ng - 1]) >= 3);
+    code[nseg] = strong[nseg] || c >= 2 || gk[seg0] == G_WRIT || strlen(g[seg0]) == 2;
+    if (gk[seg0] == G_NUM && c == 1) code[nseg] = 0;
+    if (last) {
+      dash[nseg] = tl == 1 && !strchr(tail_of(w[t[k - 1].word]), ',');
+      nseg++;
+      seg0 = ng;
+      times = oh = 0;
+      if (tl != 1) break;
+    }
+  }
+  if (ng > seg0) nseg++;   /* stopped inside a segment: what came before the stop */
+  int all = rows && nd >= 3;
+  for (int a = 0; a < nseg; ++a) all |= strong[a];   /* one part is clearly a code: all of it is */
+  if (nseg && (all || t[0].kind != T_OH || !t[0].tail)) {   /* not: "oh, twenty people" */
+    int last = all ? nseg - 1 : 0;
+    if (last || code[0] || all) {
+      size_t z = 0;
+      int yr[64] = {0};   /* the second half of a year: "twenty fourteen, twenty sixteen" */
+      for (int a = 1; a < ng; ++a)
+        yr[a] = gs[a] == gs[a - 1] && (a < 2 || yr[a - 2] || gs[a - 2] != gs[a]) && !yr[a - 1] && gk[a - 1] == G_NUM && gk[a] == G_NUM && strlen(g[a]) == 2 && strlen(g[a - 1]) == 2 && atoi(g[a - 1]) >= 19 && atoi(g[a - 1]) <= 20;
+      text[0] = 0;
+      for (int a = 0; a < ng && gs[a] <= last; ++a) {
+        const char* sep = "";
+        if (a && gs[a] != gs[a - 1]) sep = dash[gs[a - 1]] ? "-" : ", ";
+        else if (a) {
+          int two = gs[a - 1] == gs[a] && (a < 2 || gs[a - 2] != gs[a]) && (a + 1 >= ng || gs[a + 1] != gs[a]);
+          int v = atoi(g[a - 1]), l = (int)strlen(g[a]), plain = !strchr(g[a], '.') && gk[a] != G_WRIT && gk[a - 1] != G_WRIT;
+          sep = " ";
+          if (yr[a] && !(two && clock > 1)) sep = "";
+          else if (two && plain && l == 2 && last == 0 && v > 0 && v <= 24 && strlen(g[a - 1]) < 3 && atoi(g[a]) < 60 && (clock > 1 || (v <= 12 && said_as_time(w, n, i, wend[0])))) sep = ":";
+          else if (two && plain && l == 2 && gk[a - 1] == G_NUM && v >= 16 && v <= 20) sep = "";    /* 1995, 1905 */
+          else if (two && plain && l == 2 && gk[a] == G_NUM && strlen(g[a - 1]) == 1) sep = "";      /* "six fifty" */
+        }
+        if (z + strlen(g[a]) + 3 >= cap) {
+          z = 0;
+          break;
+        }
+        z += (size_t)snprintf(text + z, cap - z, "%s%s", sep, g[a]);
+      }
+      if (last == 0 && ng && rows && nd == 2 && strlen(g[0]) == 2 && g[0][1] == '0' && wend[0] == i + 2 && !is_word(w[i + 1], "zero")) snprintf(text, cap, "%c-0", g[0][0]);   /* "nine oh" */
+      while (z && text[z - 1] == '.') text[--z] = 0;
+      if (z) ret = wend[last];
+    }
+  }
+  arc_free(t);
+  arc_free(g);
+  return ret;
 }
 
 /* hundred, thousand, million, billion, trillion after written digits */
@@ -631,24 +812,25 @@ static int letters_too(const char* w) {
 
 #define SPAN_TEXT 1100
 int arc_at2_number_spans(const char* const* w, int n, const char* const* gate, int n_gate, int all, arc_at2_numspan* out, int cap) {
-  int no = 0, prev_chain = 0;   /* the last span is a row of digits */
+  int no = 0;
   for (int i = 0; i < n;) {
     char t[SPAN_TEXT];
-    int row = 0, next = no > 0 && no <= cap && out[no - 1].i1 == i && prev_chain && word_tail(w[i - 1]) < 2;   /* right after one */
-    if (next && i + 1 < n && !word_tail(w[i]) && (is_word(w[i], "oh") || is_word(w[i], "o")) && numword_at(w[i + 1])) {   /* "... eighty eight oh three" */
-      size_t l = strlen(out[no - 1].text);
-      char* x = arc_malloc(l + 4);
-      snprintf(x, l + 4, "%s%s0", out[no - 1].text, word_tail(w[i - 1]) ? ", " : "");
-      arc_free(out[no - 1].text);
-      out[no - 1].text = x;
-      out[no - 1].i1 = ++i;
-      out[no - 1].tail = tail_of(w[i - 1]);
-      continue;
-    }
-    int e = digit_run(w, n, i, t, SPAN_TEXT - 64), chain = e > i, written = has_digit(w[i]);
+    int clock = 0;   /* 2: tagged as a time */
+    for (int k = i; gate && k < n_gate && k < i + 3; ++k) clock |= clockish(gate[k]) ? 2 : 0;
+    int e = code_at(w, n, i, clock, t, SPAN_TEXT - 64), chain = e > i, written = has_digit(w[i]);
     double sv = 0;
     int se = chain || written ? 0 : scale_phrase(w, n, i, all, &sv);
-    int nth = !chain && !se && !written && i + 1 < n ? tens_ordinal(w, i) : 0;   /* "twenty sixth" */
+    arc_at2_numrun hr;
+    int he = 0;
+    if (!chain && !se && !written && i + 2 < n && is_word(w[i], "a") && !*tail_of(w[i]) && scale_word(w[i + 1]) >= 0 && !*tail_of(w[i + 1]) &&
+        (numword_at(w[i + 2]) || (is_word(w[i + 2], "and") && i + 3 < n && numword_at(w[i + 3])))) {   /* "a hundred and nineteen" */
+      const char** o = arc_malloc(sizeof *o * (size_t)n);
+      memcpy(o, w, sizeof *o * (size_t)n);
+      o[i] = "one";
+      if (!run_at(o, n, i, NULL, 0, &hr, &he) || hr.parts != 1) he = 0;
+      arc_free(o);
+    }
+    int nth = !chain && !se && !he && !written && i + 1 < n ? tens_ordinal(w, i) : 0;   /* "twenty sixth" */
     if (nth && !all) {
       i += 2;
       continue;
@@ -669,25 +851,34 @@ int arc_at2_number_spans(const char* const* w, int n, const char* const* gate, i
       snprintf(t, sizeof t, "%s", h);
       arc_free(h);
       e = se;
+    } else if (he) {
+      char* h = arc_at2_hindi_number(hr.s, hr.v, hr.big);
+      snprintf(t, sizeof t, "%s", h);
+      arc_free(h);
+      e = he;
     } else if (nth) {
       snprintf(t, sizeof t, "%d%s", nth, nth_end(nth));
       e = i + 2;
     } else if (!chain && numword_at(w[i])) {
       arc_at2_numrun r;
-      int ok = run_at(w, n, i, gate, n_gate, &r, &e);
-      for (int q = e - 1; !ok && q > i; --q)   /* two numbers in a row ("... fifty four and two thousand ..."): the first */
-        if (!is_word(w[q - 1], "and") && !is_word(w[q - 1], "point") && run_at(w, q, i, gate, n_gate, &r, &e)) ok = e == q;
+      int ok = run_at(w, n, i, gate, n_gate, &r, &e) && r.parts < 2;
+      for (int q = e - 1; !ok && q > i; --q)   /* two numbers in a row ("... fifty four and two thousand ...", "two and two"): the first */
+        if (!is_word(w[q - 1], "and") && !is_word(w[q - 1], "point") && run_at(w, q, i, gate, n_gate, &r, &e)) ok = e == q && r.parts < 2;
       if (ok && r.v == 1 && r.i1 == i + 1) ok = 0;   /* a lone "one" is mostly no number */
       if (ok && !all && r.v < 100 && r.parts == 1 && !strchr(r.s, '.') && !(r.v >= 10 && gated(gate, n_gate, i, r.i1))) ok = 0;
       if (!ok) {
         i = e;
         continue;
       }
-      char* h = r.parts > 1 ? arc_strdup(r.s) : arc_at2_hindi_number(r.s, r.v, r.big);   /* said one after another: keep zeros */
+      if (r.v >= 1000 && r.v < 1e5 && fmod(r.v, 1000) == 0 && e + 1 < n && !*tail_of(w[e - 1]) && is_word(w[e], "oh") && !*tail_of(w[e])) {   /* "two thousand oh five" */
+        char* l = core_low(w[e + 1]);
+        int u = unit_of(l);
+        arc_free(l);
+        if (u > 0 && u < 10 && (*tail_of(w[e + 1]) || e + 2 >= n || !numword_at(w[e + 2]))) r.v += u, e += 2;
+      }
+      char* h = r.parts > 1 ? arc_strdup(r.s) : arc_at2_hindi_number(r.s, r.v, r.big);
       snprintf(t, sizeof t, "%s", h);
       arc_free(h);
-      row = r.parts > 1 && !strchr(r.s, ':');
-      if (r.big || r.parts < 1) next = 0;
     } else if (!chain) {
       char* l = core_low(w[i]);
       int v = all ? ordinal_value(l) : 0;
@@ -703,27 +894,11 @@ int arc_at2_number_spans(const char* const* w, int n, const char* const* gate, i
       int k = scale_word(w[e]);
       if (k >= 0) strcat(strcat(t, " "), SCALE_HI[k]), e++;
     }
-    /* a number said in groups ("eight hundred, five five five, ..."): one marker, so that the groups keep their order */
-    int join = next && !written ? word_tail(w[i - 1]) : 2;
-    if (join == 2 && chain && !written && no > 0 && no <= cap && out[no - 1].i1 == i && !has_digit(w[i - 1])) join = word_tail(w[i - 1]);
-    if (join < 2) {
-      const char* s = !join ? (has_digit(w[i - 1]) ? " " : "") : strchr(tail_of(w[i - 1]), ',') ? ", " : "-";
-      size_t l = strlen(out[no - 1].text) + strlen(s) + strlen(t) + 1;
-      char* x = arc_malloc(l);
-      snprintf(x, l, "%s%s%s", out[no - 1].text, s, t);
-      arc_free(out[no - 1].text);
-      out[no - 1].text = x;
-      out[no - 1].i1 = e;
-      out[no - 1].tail = tail_of(w[e - 1]);
-      prev_chain = 1;
-    } else {
-      size_t a, c, x;
-      if (written) written_cut(w[i], &a, &c);
-      else core_of(w[i], &a, &c, &x);
-      if (no < cap) out[no] = (arc_at2_numspan){.i0 = i, .i1 = e, .lead = (int)a, .tail = tail_of(w[e - 1]), .text = arc_strdup(t)};
-      no++;
-      prev_chain = chain || row;
-    }
+    size_t a, c, x;
+    if (written) written_cut(w[i], &a, &c);
+    else core_of(w[i], &a, &c, &x);
+    if (no < cap) out[no] = (arc_at2_numspan){.i0 = i, .i1 = e, .lead = (int)a, .tail = tail_of(w[e - 1]), .text = arc_strdup(t)};
+    no++;
     i = e;
   }
   return no;
@@ -742,7 +917,7 @@ int arc_at2_number_open(const char* const* w, int n) {
 
 /* ---- the check: numbers of the Hindi beside the markers against the English words that were not marked */
 static const char* HI_N[] = {   /* 2 to 99, spellings separated by | ; N*: ordinals, by their beginning */
-  "2|दो|दोनों|टू|ढाई", "3|तीन|तीनों|थ्री", "4|चार|चारों|फ़ोर", "5|पांच|पाँच|पाँचों|पांचों|फ़ाइव", "6|छह|छः|छे|छ|सिक्स", "7|सात|सातों|सेवन", "8|आठ|आठों", "9|नौ|नाइन", "10|दस", "11|ग्यारह", "12|बारह", "13|तेरह", "14|चौदह",
+  "0|शून्य|ज़ीरो|जीरो|ज़ीरो", "1|एक", "2|दो|दोनों|टू|ढाई", "3|तीन|तीनों|थ्री", "4|चार|चारों|फ़ोर", "5|पांच|पाँच|पाँचों|पांचों|फ़ाइव", "6|छह|छः|छे|छ|सिक्स", "7|सात|सातों|सेवन", "8|आठ|आठों", "9|नौ|नाइन", "10|दस", "11|ग्यारह", "12|बारह", "13|तेरह", "14|चौदह",
   "15|पंद्रह|पन्द्रह", "16|सोलह", "17|सत्रह", "18|अठारह", "19|उन्नीस", "20|बीस", "21|इक्कीस", "22|बाईस|बाइस", "23|तेईस|तेइस", "24|चौबीस", "25|पच्चीस", "26|छब्बीस", "27|सत्ताईस|सत्ताइस",
   "28|अट्ठाईस|अट्ठाइस|अठाईस", "29|उनतीस", "30|तीस", "31|इकतीस|इकत्तीस", "32|बत्तीस", "33|तैंतीस|तेंतीस", "34|चौंतीस", "35|पैंतीस", "36|छत्तीस", "37|सैंतीस", "38|अड़तीस", "39|उनतालीस", "40|चालीस",
   "41|इकतालीस", "42|बयालीस", "43|तैंतालीस", "44|चौवालीस|चवालीस", "45|पैंतालीस", "46|छियालीस", "47|सैंतालीस", "48|अड़तालीस", "49|उनचास", "50|पचास|अर्धशतक", "51|इक्यावन", "52|बावन", "53|तिरेपन|तिरपन",
@@ -797,11 +972,47 @@ int arc_at2_number_check(const char* hi, const char* const* w, int n, const arc_
       {"none", 0}, {"nil", 0}, {"nothing", 0}, {"oh", 0}, {"love", 0}, {"noon", 12}, {"ii", 2}, {"iii", 3}, {"iv", 4}, {"midnight", 12}, {"dozen", 12}, {"half", 2}, {"thrice", 3}, {"quarter", 4}, {"few", 4}};
   numval x[N_VAL];
   int nx = 0;
+  for (int k = 0; k < nsp; ++k) {
+    /* every zero that was said is in the number, and no number goes on right behind it: it would have been cut */
+    int zeros = 0, x2 = 1;
+    for (int i = sp[k].i0; i < sp[k].i1 && !has_digit(w[i]); ++i) {
+      char b[256];
+      int ti = 1, d = digit_word(w[i], b, sizeof b, &ti);
+      if (d == D_SPOKEN || d == D_OH)
+        for (const char* p = b; *p; ++p) zeros += *p == '0' ? x2 : 0;
+      x2 = d == D_TIMES ? ti : 1;
+    }
+    for (const char* p = sp[k].text; *p; ++p) zeros -= *p == '0';
+    if (zeros > 0) return 0;
+    int e = sp[k].i0 - 1;
+    if (e >= 0 && is_word(w[e], "and") && !*tail_of(w[e])) e--;
+    if (e >= 0 && scale_word(w[e]) >= 0 && !*tail_of(w[e]) && (k == 0 || sp[k - 1].i1 <= e)) return 0;   /* "a hundred and" 19 */
+    e = sp[k].i1;
+    if (e < n && !*tail_of(w[e - 1]) && !has_digit(w[e - 1])) {
+      if (has_digit(w[e]) ? !letters_too(w[e]) : numword_at(w[e])) return 0;
+      if ((is_word(w[e], "oh") || is_word(w[e], "o")) && !exclaims(w, n, e)) return 0;
+    }
+  }
   for (int i = 0, k = 0; i < n; ++i) {
     while (k < nsp && sp[k].i1 <= i) k++;
     if (k < nsp && i >= sp[k].i0) continue;
     char* l = core_low(w[i]);
     int o = ordinal_value(l), end;
+    int near = (i && word_tail(w[i - 1]) < 2 && numword_at(w[i - 1])) || (i + 1 < n && word_tail(w[i]) < 2 && numword_at(w[i + 1]));   /* beside a number */
+    int o1 = (!strcmp(w[i], "oh,") || !strcmp(w[i], "o,")) && i + 1 < n && numword_at(w[i + 1]) && (!i || !*tail_of(w[i - 1]));   /* "it is oh, nine": may be a digit */
+    if (o1 || oh_oh(w, n, i) || !strcmp(l, "zero") || ((!strcmp(l, "oh") || !strcmp(l, "o")) && i && word_tail(w[i - 1]) < 2 && numword_at(w[i - 1]) && !exclaims(w, n, i))) {   /* "nine oh": a digit */
+      val_add(x, &nx, 0, 1);
+      arc_free(l);
+      continue;
+    }
+    if (near && !strcmp(l, "one") && (i + 1 >= n || numword_at(w[i + 1]) || word_tail(w[i]))) {   /* "seven, one, five" */
+      int hun = i + 1 < n && !word_tail(w[i]) && numword_at(w[i + 1]);
+      if (!hun) {
+        val_add(x, &nx, 1, 1);
+        arc_free(l);
+        continue;
+      }
+    }
     arc_at2_numrun r;
     if (has_digit(l)) {   /* "3D", "10-K": each number in it */
       for (const char* p = l; *p;) {
@@ -866,7 +1077,7 @@ int arc_at2_number_check(const char* hi, const char* const* w, int n, const arc_
       while ((unsigned char)*q == 0xE0 && hi_digit(q, &len) < 0 && strncmp(q, "।", 3)) q += 3;
       if (q == p) q += 3;
       int v = hi_number(p, (size_t)(q - p));
-      int loose = v == 2 || ((size_t)(q - p) == strlen("चारों") && !strncmp(p, "चारों", (size_t)(q - p)));
+      int loose = v == 2 || v == 1 || ((size_t)(q - p) == strlen("चारों") && !strncmp(p, "चारों", (size_t)(q - p)));
       if (v >= 0 && !val_see(x, nx, v) && !loose) return 0;   /* "do" is also "give", "doosra" "other", "chaaron or" "around" */
       p = q;
     } else
@@ -886,7 +1097,7 @@ int arc_at2_number_words(const char* const* w, int n) {
   int r = 0;
   for (int i = 0; i < n && !r; ++i) {
     char* l = core_low(w[i]);
-    r = has_digit(w[i]) || is_numword(l) || ordinal_value(l) || !strcmp(l, "double") || !strcmp(l, "triple");
+    r = has_digit(w[i]) || is_numword(l) || ordinal_value(l) || !strcmp(l, "double") || !strcmp(l, "triple") || oh_oh(w, n, i);
     arc_free(l);
   }
   return r;

@@ -208,7 +208,7 @@ show(u.hindi if u.hindi else u.text)     # u.hindi_why says why there is none
 ```
 
 Digits that were said one by one come back as digits, with a comma where the speaker paused: "five five five, oh one five" is
-"555, 015". The order of separate numbers is not checked: Hindi often turns "3 boxes for 40 dollars" round.
+"555, 015". A number said in groups keeps them: "forty two seventeen eighty eight oh three" is "42 17 88 03". The order of separate numbers is not checked: Hindi often turns "3 boxes for 40 dollars" round.
 
 #### Live Hindi
 

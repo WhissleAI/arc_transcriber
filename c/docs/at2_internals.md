@@ -275,7 +275,7 @@ at2-v2-int8/                   arc_at2_create(dir)
 ### v2 extras (opt-in) and speed
 
 - `arc_at2_set_hindi(m, 1, &cfg, err, n)` loads `<v2>/hindi` and fills `arc_utt_hindi(r, i)` for every final.
-  - With `cfg.num_placeholders` (on by default), every number of the words becomes a placeholder marker (`arc_at2_number_spans`): written digits as written; three or more digits said one by one, digit for digit; other spoken numbers from 100, with several parts or with decimals; 10 to 99 when the num head marks them. Numbers stay strings; none goes through a number type. A sentence without a number word takes the 1.8.3 path unchanged.
+  - With `cfg.num_placeholders` (on by default), every number of the words becomes a placeholder marker (`arc_at2_number_spans`): written digits as written; digits said one by one or in groups, with "oh", "double" and "triple", digit for digit (`code_at`); other spoken numbers from 100, with several parts or with decimals; 10 to 99 when the num head marks them. Numbers stay strings; none goes through a number type. A sentence without a number word takes the 1.8.3 path unchanged.
   - Up to 4 markers per pass. With more, the words are cut at sentence ends, commas or "and", "but", "then", "or", and translated in parts.
   - `arc_at2_number_check` then compares the numbers of both lines, both ways. If they differ, a second try marks small numbers and ordinals too; if that differs as well, there is no Hindi and `arc_utt_hindi_why` says so.
   - The tag layer reruns on the rewritten words, the decoder must emit every marker exactly once, and each marker is restored as written, or as a Hindi-style number for spoken ones (digits, or lakh / crore).

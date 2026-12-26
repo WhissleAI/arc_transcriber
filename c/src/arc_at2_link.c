@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "arc_ntext.h"
+#include "arc_once.h"
 
 #define NF 15
 #define DT 512   /* trunk width */
@@ -258,13 +259,12 @@ static const char* NUMW_TXT =
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen "
     "twenty thirty forty fifty sixty seventy eighty ninety hundred thousand oh";
 static words_t g_ign, g_numw;
-static int g_init = 0;
-static void init_sets(void) {
-  if (g_init) return;
+static arc_once_flag g_sets_once;
+static void build_sets(void) {
   split(IGN_TXT, &g_ign);
   split(NUMW_TXT, &g_numw);
-  g_init = 1;
 }
+static void init_sets(void) { arc_once(&g_sets_once, build_sets); }
 static int in_set(const words_t* s, const char* w) {
   for (int i = 0; i < s->n; ++i)
     if (!strcmp(s->w[i], w)) return 1;
@@ -298,16 +298,15 @@ char* arc_at2_trim_key(const char* key) { return trim_key(key); }
 
 /* ================================================================== hashed n-gram ids */
 static uint32_t crc_tab[256];
-static void crc_init(void) {
-  static int done = 0;
-  if (done) return;
+static arc_once_flag g_crc_once;
+static void build_crc(void) {
   for (uint32_t i = 0; i < 256; ++i) {
     uint32_t c = i;
     for (int k = 0; k < 8; ++k) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
     crc_tab[i] = c;
   }
-  done = 1;
 }
+static void crc_init(void) { arc_once(&g_crc_once, build_crc); }
 static uint32_t crc32s(const char* s, size_t n) {
   uint32_t c = 0xFFFFFFFFu;
   for (size_t i = 0; i < n; ++i) c = crc_tab[(c ^ (unsigned char)s[i]) & 255] ^ (c >> 8);

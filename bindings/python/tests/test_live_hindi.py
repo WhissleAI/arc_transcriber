@@ -63,6 +63,9 @@ def test_typed_text(model):
     ("My number is five five five, zero one five, two six zero one.", "555, 015, 2601"),
     ("Please call 555-015-2601 and ask for the front desk.", "555-015-2601"),
     ("My phone number is double five five zero one five two six zero one.", "5550152601"),
+    ("The last digits are ninety one oh five.", "91 05"),
+    ("My card number is forty two seventeen eighty eight oh three.", "42 17 88 03"),
+    ("Card number twelve oh six, eighty eight oh three.", "12 06, 88 03"),
     ("Your ticket number is 0047439 thank you.", "0047439"),
     ("I paid $1,250.50 for the repair.", "$1,250.50"),
 ])

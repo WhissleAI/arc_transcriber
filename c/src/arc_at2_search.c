@@ -5,16 +5,17 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "arc_once.h"
 #include "arc_text.h"
 
 /* ---- how alike two sound keys are (the linker's sound_sim, in float, with early exits) */
 static const char AB[] = "AbdfgjklmnprstvwyzCSTxhiqueoc";
 static unsigned char g_id[256];
 static float g_sub[32][32], g_in[32];
-static int g_grp[32], g_ready;
+static int g_grp[32];
+static arc_once_flag g_once;
 
-static void init(void) {
-  if (g_ready) return;
+static void build_tables(void) {
   static const char* N[] = {"bp", "dtT", "gkCj", "fvw", "szSCj", "mn", "lr", "A"};
   static const char* G[] = {"A", "bpfvw", "dtTszSCjgkx", "mn", "lr", "y"};
   int n = (int)strlen(AB);
@@ -34,8 +35,8 @@ static void init(void) {
   for (int i = 0; i < 32; ++i) g_grp[i] = 7;
   for (int g = 0; g < 6; ++g)
     for (const char* c = G[g]; *c; ++c) g_grp[g_id[(unsigned char)*c]] = g;
-  g_ready = 1;
 }
+static void init(void) { arc_once(&g_once, build_tables); }
 
 typedef struct {
   unsigned char s[65];
@@ -103,6 +104,14 @@ static void nearest(const skel* q, const skel* E, int n, int* oi, float* os) {
     os[k] = s;
     if (oi[K - 1] >= 0 && os[K - 1] > th) th = os[K - 1];
   }
+}
+
+float arc_at2_search_sim(const char* key, const char* other) {
+  init();
+  skel a, b;
+  if (!skel_of(key, &a) || !skel_of(other, &b)) return 0;
+  float w = a.w > b.w ? a.w : b.w;
+  return w > 0 ? 1 - dist(&a, &b, w) / w : 0;
 }
 
 static int n_words(const char* s) {

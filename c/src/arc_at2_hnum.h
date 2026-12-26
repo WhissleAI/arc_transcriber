@@ -32,7 +32,7 @@ int arc_at2_num_rewrite(const char* const* words, int n, const char* const* gate
 void arc_at2_words_free(char** w, int n);
 
 /* Every number of the English, digit for digit (hindi_final, 1.8.4): written digits as written ("555-015-2601", "$1,250",
- * "10:30"); three or more digits said one by one ("five five five, oh one double two": 555, 0122), whatever the num head
+ * "10:30"); digits said one by one or in groups ("five five five, oh one double two": 555, 0122), whatever the num head
  * says; spoken numbers of 10 and more; all = 1: also those below 10 and ordinals from the third. "one" alone is no number. */
 typedef struct {
   int i0, i1;         /* words [i0, i1) */

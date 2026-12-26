@@ -14,6 +14,9 @@ typedef struct {
 /* The offers of one utterance in word order, none overlapping (closest first, then fewer words). *out malloc'd. */
 int arc_at2_list_offers(const arc_at2_list* x, const char* const* words, int W, arc_at2_offer** out);
 
+/* 0..1, how alike two spoken forms sound to the search (arc_at2_sound_sim, faster) */
+float arc_at2_search_sim(const char* key, const char* other);
+
 /* The rule. A linker file may carry its own (metadata "names_rule", JSON with these names; what is missing stays at the
  * built-in value); metadata "names_search" = "1": the package was fitted for the search, so it is on unless turned off. */
 typedef struct {
