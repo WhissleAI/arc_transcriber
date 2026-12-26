@@ -186,18 +186,25 @@ int arc_at2_list_offers(const arc_at2_list* x, const char* const* words, int W, 
   return m;
 }
 
-/* ---- the rule: chosen once on training-side clips, for lists of 10 to 500 together */
-#define S50 .82f
-#define SLOPE .1f
-#define P_LINK .3f
-#define P_NIL .5f
-#define LEAD .6f
-#define P_UNSURE .2f
-#define TAGGED 0   /* 1: a tagged name no entry sounds like may still link */
+/* ---- the rule: built-in values chosen on training-side clips, for lists of 10 to 500 */
+arc_at2_rule arc_at2_rule_read(const char* json, const char* on) {
+  arc_at2_rule r = {.82f, .1f, .82f, .9f, .3f, .5f, .6f, .2f, 0, 20, .9f, on && !strcmp(on, "1")};
+  arc_json* j = json ? arc_json_parse(json, strlen(json)) : NULL;
+#define V(k) r.k = (float)arc_json_num(arc_json_get(j, #k), r.k)
+#define I(k) r.k = (int)arc_json_num(arc_json_get(j, #k), r.k)
+  if (j) {
+    V(s50), V(slope), V(s_min), V(s_max), V(p_link), V(p_nil), V(lead), V(p_unsure), V(short_lead);
+    I(tagged), I(short_n);
+    arc_json_free(j);
+  }
+#undef V
+#undef I
+  return r;
+}
 
-float arc_at2_search_floor(int n) {
-  float s = S50 + SLOPE * log10f((float)(n < 1 ? 1 : n) / 50.f);
-  return s < .62f ? .62f : s > .9f ? .9f : s;
+float arc_at2_search_floor(const arc_at2_rule* r, int n) {
+  float s = r->s50 + r->slope * log10f((float)(n < 1 ? 1 : n) / 50.f);
+  return s < r->s_min ? r->s_min : s > r->s_max ? r->s_max : s;
 }
 
 typedef struct {
@@ -213,19 +220,19 @@ static int by_p(const void* a, const void* b) {
 }
 static int find_place(const void* a, const void* b) { return ((const arc_at2_find*)a)->a - ((const arc_at2_find*)b)->a; }
 
-int arc_at2_search_decide(const arc_at2_find* sp, const arc_at2_link_res* res, int S, int list_n, arc_at2_find* out) {
-  float fl = arc_at2_search_floor(list_n);
+int arc_at2_search_decide(const arc_at2_rule* r, const arc_at2_find* sp, const arc_at2_link_res* res, int S, int list_n, arc_at2_find* out) {
+  float fl = arc_at2_search_floor(r, list_n), lead = list_n <= r->short_n ? r->short_lead : r->lead;
   pick* c = arc_malloc(sizeof *c * (size_t)(S + 1));
   int n = 0, m = 0;
   for (int i = 0; i < S; ++i) {
-    if (sp[i].sim < 0 ? !TAGGED : !sp[i].tagged && sp[i].sim < fl) continue;
+    if (sp[i].sim < 0 ? !r->tagged : !sp[i].tagged && sp[i].sim < fl) continue;
     if (!res[i].n_cand) continue;
     float p = res[i].cand_p[0], p2 = res[i].n_cand > 1 ? res[i].cand_p[1] : 0;
     arc_at2_find f = sp[i];
     f.p = p;
     f.entry = res[i].cand[0];
-    if (p >= P_LINK && res[i].p_not_in_list < P_NIL && p - p2 >= LEAD) f.state = ARC_AT2_LINKED;
-    else if (p >= P_UNSURE) f.state = ARC_AT2_ABSTAIN;
+    if (p >= r->p_link && res[i].p_not_in_list < r->p_nil && p - p2 >= lead) f.state = ARC_AT2_LINKED;
+    else if (p >= r->p_unsure) f.state = ARC_AT2_ABSTAIN;
     else continue;
     c[n] = (pick){f, n};
     ++n;

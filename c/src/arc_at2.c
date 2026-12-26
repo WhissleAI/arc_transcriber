@@ -53,7 +53,8 @@ struct arc_at2 {
   int asr_moon;
   arc_engine* moon;
   int moon_tried;
-  int search;                        /* arc_at2_set_names_search */
+  int search;                        /* arc_at2_set_names_search: 0 as the package says, 1 on, 2 off */
+  arc_at2_rule rule;                 /* the linker file's, or the built-in one */
   float listen_start, listen_cont;   /* arc_at2_set_listen: 0 = off */
   char** listen;                     /* the list's names and aliases, as given and in lower case */
   int* listen_e;                     /* the entry each belongs to */
@@ -172,7 +173,7 @@ static void listen_list(arc_at2* m, const arc_name_entry* names, int n) {
 int arc_at2_set_names_search(arc_at2* m, int on) {
   arc_clearerr();
   if (!m) FAIL_INT(ARC_E_ARG, "arc_at2_set_names_search: NULL model");
-  m->search = on != 0;
+  m->search = on ? 1 : 2;
   return 0;
 }
 
@@ -480,6 +481,7 @@ static arc_at2* open_impl(const char* dir, const arc_at2_config* c) {
       tag_err(ARC_E_MODEL);
       goto fail;
     }
+    m->rule = arc_at2_rule_read(arc_at2_linker_meta(m->linker, "names_rule"), arc_at2_linker_meta(m->linker, "names_search"));
   }
   /* heads: what is reported (the config's list) and what is computed (that plus what the linker / Hindi read) */
   if (m->tags && c->n_heads > 0) {
@@ -1000,7 +1002,7 @@ static void names_search(arc_at2* m, arc_result_build* R, const arc_at2_decoded*
     arc_at2_link_res* res = arc_calloc(sizeof *res * (size_t)S);
     arc_at2_find* f = arc_malloc(sizeof *f * (size_t)(2 * S));
     arc_at2_link_spans(m->linker, m->pool, m->list, st, W, (const int(*)[2])w2, S, heard, res);
-    int n = arc_at2_search_decide(sp, res, S, arc_at2_list_size(m->list), f), kept = n;
+    int n = arc_at2_search_decide(&m->rule, sp, res, S, arc_at2_list_size(m->list), f), kept = n;
     for (int i = 0; i < S; ++i) {   /* tagged names without an entry stay visible */
       int over = !sp[i].tagged;
       for (int j = 0; j < kept; ++j) over |= f[j].a < sp[i].b && f[j].b > sp[i].a;
@@ -1276,7 +1278,7 @@ static arc_result* run_ex(arc_at2* m, const float* H, const float* E, int T, con
     }
   /* names: linkable entity spans (<= 8 words) against the list */
   int he = arc_at2_tags_head_index(tg, "ent");
-  if (want_names && m->list && he >= 0 && to.W && m->search) {
+  if (want_names && m->list && he >= 0 && to.W && (m->search ? m->search == 1 : m->rule.on)) {
     names_search(m, R, &d, he, words, ws, to.trunk + (size_t)(1 + to.T) * to.D, to.W);
   } else if (want_names && m->list && he >= 0 && to.W) {
     int S = 0;

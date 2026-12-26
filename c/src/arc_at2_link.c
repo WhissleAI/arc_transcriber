@@ -655,6 +655,8 @@ struct arc_at2_linker {
   const arc_mat *mlp1, *mlp3, *ctx, *fuse, *kh, *nb0, *rr0, *rr2, *rn0;
 };
 
+const char* arc_at2_linker_meta(const arc_at2_linker* l, const char* key) { return arc_file_metadata(l->bagf, key); }
+
 arc_at2_linker* arc_at2_linker_load(const char* dir) {
   char path[1200];
   arc_at2_linker* l = arc_calloc(sizeof *l);

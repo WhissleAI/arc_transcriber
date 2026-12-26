@@ -14,8 +14,21 @@ typedef struct {
 /* The offers of one utterance in word order, none overlapping (closest first, then fewer words). *out malloc'd. */
 int arc_at2_list_offers(const arc_at2_list* x, const char* const* words, int W, arc_at2_offer** out);
 
+/* The rule. A linker file may carry its own (metadata "names_rule", JSON with these names; what is missing stays at the
+ * built-in value); metadata "names_search" = "1": the package was fitted for the search, so it is on unless turned off. */
+typedef struct {
+  float s50, slope, s_min, s_max;   /* the sound score an offer needs: s50 + slope log10(n / 50), within s_min .. s_max */
+  float p_link, p_nil, lead;        /* link: confidence, "not in the list" below, lead over the second entry */
+  float p_unsure;                   /* unsure from here */
+  int tagged;                       /* 1: a tagged name no entry sounds like may still link */
+  int short_n;                      /* lists up to this size ... */
+  float short_lead;                 /* ... need this lead */
+  int on;
+} arc_at2_rule;
+arc_at2_rule arc_at2_rule_read(const char* json, const char* on);   /* either may be NULL */
+
 /* The sound score an offer needs with a list of n entries. */
-float arc_at2_search_floor(int n);
+float arc_at2_search_floor(const arc_at2_rule* r, int n);
 
 typedef struct {
   int a, b, tagged;   /* the words; tagged: also a tagged name */
@@ -26,5 +39,6 @@ typedef struct {
 } arc_at2_find;
 /* spans: the offers then the tagged spans that are no offer ([S], sim -1); res: the linker's answer for each. The kept
  * finds (linked or unsure) in word order, none overlapping; returns the count, out[S]. */
-int arc_at2_search_decide(const arc_at2_find* spans, const arc_at2_link_res* res, int S, int list_n, arc_at2_find* out);
+int arc_at2_search_decide(const arc_at2_rule* r, const arc_at2_find* spans, const arc_at2_link_res* res, int S, int list_n,
+                          arc_at2_find* out);
 #endif

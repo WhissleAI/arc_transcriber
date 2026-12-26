@@ -16,6 +16,7 @@ typedef struct arc_at2_linker arc_at2_linker;
 typedef struct arc_at2_list arc_at2_list;
 
 arc_at2_linker* arc_at2_linker_load(const char* dir);   /* MODEL/tags; NULL + arc_seterr */
+const char* arc_at2_linker_meta(const arc_at2_linker* l, const char* key);   /* a metadata value of linker.safetensors, or NULL */
 void arc_at2_linker_free(arc_at2_linker* l);
 void arc_at2_linker_thresholds(const arc_at2_linker* l, float* t_link, float* t_nil);
 

@@ -131,7 +131,9 @@ static void whole(const char* dir, const char* wav) {
 int main(void) {
   unit();
   check_links();
-  CHECK(near_(arc_at2_search_floor(50), .82f) && near_(arc_at2_search_floor(10), .7501f) && arc_at2_search_floor(1000) == .9f, "the search gets stricter with the list");
+  arc_at2_rule r = arc_at2_rule_read(NULL, NULL), q = arc_at2_rule_read("{\"s50\": 0.7, \"lead\": 0, \"tagged\": 1}", "1");
+  CHECK(near_(arc_at2_search_floor(&r, 50), .82f) && near_(arc_at2_search_floor(&r, 200), .8802f) && arc_at2_search_floor(&r, 1000) == .9f && !r.on, "the search gets stricter with the list");
+  CHECK(near_(q.s50, .7f) && q.lead == 0 && q.tagged == 1 && near_(q.p_link, .3f) && q.on, "a linker file brings its own cut-offs");
   const char *d = getenv("ARC_AT2_MINI"), *w = getenv("ARC_AT2_WAV16");
   if (d && w) whole(d, w); else printf("model part skipped (ARC_AT2_MINI, ARC_AT2_WAV16)\n");
   printf(bad ? "%d FAILED\n" : "test_at2_listen ok\n", bad);
