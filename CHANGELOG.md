@@ -3,6 +3,13 @@
 Library versions of the C runtime in `c/` (`ARC_VERSION`). The ABI has been 2 throughout. Model versions are listed on the
 [model page](https://huggingface.co/WhissleAI/arc-transcriber).
 
+## 1.8.3 (candidate, not released)
+
+- New: `arc_at2_set_sound_only` (Python: `Model.set_sound_only`). The named heads are read from the sound alone, by a second pass of
+  the tag layer without the words. Off by default; when off, results are identical to 1.8.2.
+- New: `arc_voiced_seconds` (Python: `arc_at2.voiced_seconds`), seconds of voiced sound in a clip, without a model. On silence and
+  noise the voice heads give confident answers; use this to wait for enough speech before showing them.
+
 ## 1.8.2 (2026-12-24)
 
 - Text handling no longer depends on the system locale: under a UTF-8 locale, words with accented or other non-ASCII letters could

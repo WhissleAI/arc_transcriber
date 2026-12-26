@@ -38,6 +38,7 @@ struct arc_at2 {
   int components;         /* ARC_AT2_* actually requested (0 = the default: tags + linker, ASR on first use) */
   int precision, load, hindi_beam;
   unsigned char* out_on;  /* per tag head: reported (the config's heads), NULL = all */
+  unsigned char* sound_on;  /* per tag head: read by a second pass without the words (arc_at2_set_sound_only), NULL = none */
   int n_streams;          /* open streams (at most one) */
   char* model_name;       /* MANIFEST.json name / model_version / min_libarc ("" when absent) */
   char* model_version;
@@ -508,6 +509,7 @@ void arc_at2_destroy(arc_at2* m) {
   arc_at2_tags_free(m->tags);
   arc_pool_destroy(m->pool);
   arc_free(m->out_on);
+  arc_free(m->sound_on);
   arc_free(m->model_name);
   arc_free(m->model_version);
   arc_free(m->min_libarc);
@@ -810,6 +812,62 @@ static arc_result* words_only(const wtime* ws, int nw, const char* text, float t
 
 static int head_out(const arc_at2* m, int h) { return h >= 0 && (!m->out_on || m->out_on[h]); }
 
+/* The heads of arc_at2_set_sound_only: the tag layer once more on the same frames without the words; its logits replace those of `to`. */
+static int sound_pass(arc_at2* m, const float* H, const float* E, int T, arc_at2_tag_out* to) {
+  arc_at2_tags* tg = m->tags;
+  int nh = arc_at2_tags_n_heads(tg), any = 0;
+  unsigned char* was = arc_malloc((size_t)nh * 2 + 1);
+  if (!was) return -1;
+  unsigned char* on = was + nh;
+  for (int h = 0; h < nh; ++h) {
+    was[h] = (unsigned char)arc_at2_tags_enabled(tg, h);
+    on[h] = was[h] && m->sound_on[h] && to->logits[h];
+    any |= on[h];
+  }
+  int rc = 0;
+  if (any) {
+    arc_at2_tag_out snd;
+    arc_at2_tags_enable(tg, on);
+    rc = arc_at2_tags_run_early(tg, m->pool, H, E, T, T, NULL, NULL, 0, 0, &snd);
+    arc_at2_tags_enable(tg, was);
+    if (!rc) {
+      for (int h = 0; h < nh; ++h)
+        if (on[h] && snd.logits[h] && snd.rows[h] == to->rows[h]) {
+          float* x = to->logits[h];
+          to->logits[h] = snd.logits[h];
+          snd.logits[h] = x;
+        }
+      arc_at2_tag_out_free(&snd);
+    }
+  }
+  arc_free(was);
+  return rc;
+}
+
+int arc_at2_set_sound_only(arc_at2* m, const char* const* heads, int n) {
+  arc_clearerr();
+  if (!m || n < 0 || (n && !heads)) FAIL_INT(ARC_E_ARG, "arc_at2_set_sound_only: model or heads NULL");
+  if (!m->tags) FAIL_INT(ARC_E_STATE, "arc_at2_set_sound_only: the tag layer is not loaded");
+  if (m->n_streams) FAIL_INT(ARC_E_STATE, "arc_at2_set_sound_only: a stream is open on this model");
+  unsigned char* on = NULL;
+  if (n) {
+    on = arc_calloc((size_t)arc_at2_tags_n_heads(m->tags) + 1);
+    if (!on) FAIL_INT(ARC_E_NOMEM, "arc_at2_set_sound_only: out of memory");
+  }
+  for (int i = 0; i < n; ++i) {
+    int h = heads[i] ? arc_at2_tags_head_index(m->tags, heads[i]) : -1;
+    const arc_at2_head* hd = h >= 0 ? arc_at2_tags_head(m->tags, h) : NULL;
+    if (!hd || hd->kind == ARC_AT2_WORD || hd->kind == ARC_AT2_WBIN) {
+      arc_free(on);
+      FAIL_INT(ARC_E_ARG, "arc_at2_set_sound_only: %s is not an utterance or frame head of this model", heads[i] ? heads[i] : "NULL");
+    }
+    on[h] = 1;
+  }
+  arc_free(m->sound_on);
+  m->sound_on = on;
+  return 0;
+}
+
 /* E: the encoder's early layers for models that read them (arc_at2_tags_run_early), or NULL */
 static arc_result* run_ex(arc_at2* m, const float* H, const float* E, int T, const wtime* ws, int nw, const char* text, float t0, float t1,
                           const arc_options* o, int hindi_beam, live_ctx* lc) {
@@ -824,6 +882,12 @@ static arc_result* run_ex(arc_at2* m, const float* H, const float* E, int T, con
   int L = arc_at2_tags_pieces(tg, words, nw, &pc, &pw, &nwk);
   arc_at2_tag_out to;
   if (arc_at2_tags_run_early(tg, m->pool, H, E, T, T, pc, pw, L, 0, &to)) {
+    arc_free(words), arc_free(pc), arc_free(pw);
+    tag_err(ARC_E_RUNTIME);
+    return NULL;
+  }
+  if (m->sound_on && H && T > 0 && L > 0 && sound_pass(m, H, E, T, &to)) {
+    arc_at2_tag_out_free(&to);
     arc_free(words), arc_free(pc), arc_free(pw);
     tag_err(ARC_E_RUNTIME);
     return NULL;

@@ -335,6 +335,14 @@ class Model:
         if self._lib.arc_at2_set_lookahead(self._handle(), _enc(lookahead)):
             _raise("set_lookahead")
 
+    def set_sound_only(self, heads: Iterable[str] = ()):
+        """read these heads (e.g. "gender", "syn") from the sound alone, by a second pass without the words; () = off"""
+        if not hasattr(self._lib, "arc_at2_set_sound_only"):
+            raise UnsupportedError("set_sound_only needs libarc 1.8.3", L.E_UNSUPPORTED)
+        hs = [_enc(h) for h in ([heads] if isinstance(heads, str) else heads)]
+        if self._lib.arc_at2_set_sound_only(self._handle(), (C.c_char_p * max(1, len(hs)))(*hs), len(hs)):
+            _raise("set_sound_only")
+
     # one-shot calls
     def transcribe(self, audio, *, names: bool = True, events: bool = True) -> Result:
         """one utterance of 16 kHz mono audio (a WAV path, float32 / int16 array): words with times, tags, heads, names,

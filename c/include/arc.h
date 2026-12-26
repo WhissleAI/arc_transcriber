@@ -30,7 +30,7 @@ extern "C" {
  * counts); new functions alone do not change it. A binding generated from this header should compare it with
  * arc_abi_version() of the library it loads. ARC_VERSION is for people (logs). */
 #define ARC_ABI_VERSION 2
-#define ARC_VERSION "1.8.2"
+#define ARC_VERSION "1.8.3"
 int arc_abi_version(void);
 const char* arc_version(void);
 
@@ -749,6 +749,17 @@ const char* arc_utt_hindi(const arc_result* r, int i);
  * arc_at2_keep_trunk: keep the tag trunk's output rows in each result (arc_utt_trunk). */
 int arc_at2_set_hindi(arc_at2* m, int on, const arc_at2_hindi_config* c, char* err, size_t err_len);
 void arc_at2_keep_trunk(arc_at2* m, int on);
+/* Heads that are read from the sound alone. By default the tag layer reads every head from the sound and the heard words together; for the
+ * heads named here a second pass of the tag layer runs without the words (the encoder is not run again) and its answer replaces the first
+ * one. heads NULL or n 0: off (the default), no second pass. Only utterances that have both sound and words are affected. 0, or -1 with
+ * ARC_E_ARG for an unknown head or one that belongs to words. Not while a stream is open. */
+int arc_at2_set_sound_only(arc_at2* m, const char* const* heads, int n);
+
+/* Seconds of voiced sound in 16 kHz mono audio: 20 ms steps within 30 dB of the clip's loud level (95th percentile), above -55 dBFS and
+ * repeating at a pitch of 60 to 400 Hz. Silence and steady noise give 0; mains hum, singing and instruments can count as voiced, so use it
+ * together with "words were heard". marks (may be NULL): one byte per step, n / 320 of them. No model is needed. -1: out of memory. */
+float arc_voiced_seconds(const float* pcm, size_t n, unsigned char* marks);
+
 /* The tag layer's word-channel pieces of words (each word tokenised alone), for a Hindi head run in the
  * host; *pieces / *piece_word malloc'd (arc_free_ints). Returns the piece count, -1 on error. */
 int arc_at2_word_pieces(arc_at2* m, const char* const* words, int nw, int** pieces, int** piece_word, int* n_words);
