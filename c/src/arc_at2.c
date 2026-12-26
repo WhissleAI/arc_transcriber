@@ -1611,7 +1611,7 @@ static char* join_ext(const arc_ext_word* ew, int nw) {
   return t;
 }
 
-#define MOON_HINDI_EVERY_S 1.0   /* never translate the open utterance more often than this, whatever live_every_s is */
+#define MOON_HINDI_EVERY_S 1.0   /* never translate an open utterance more often than this, whatever live_every_s is */
 
 /* a new utterance starts: nothing translated, nothing committed */
 static void moon_hindi_reset(arc_at2_stream* s) {
@@ -1627,6 +1627,7 @@ static void moon_live_hindi(arc_at2_stream* s, const float* pcm, size_t n, const
   if (s->c.hindi != ARC_AT2_HINDI_LIVE || !s->m->hindi || !s->m->tags) return;
   double now = s->fed / 16000.0;
   if (now < s->next_hindi || (s->hi_text && !strcmp(s->hi_text, text))) return;
+  s->next_hindi = now + MOON_HINDI_EVERY_S;   /* also after a failed translation */
   double t0 = arc_time_ms();
   int T = 0, D = 0;
   float* H = arc_encode_frames80(at2_moon(s->m), pcm, n, &T, &D);   /* closer to the final Hindi than the words alone */
@@ -1648,7 +1649,6 @@ static void moon_live_hindi(arc_at2_stream* s, const float* pcm, size_t n, const
   arc_result_free(r);
   arc_free(s->hi_text);
   s->hi_text = arc_strdup(text);
-  s->next_hindi = now + MOON_HINDI_EVERY_S;
 }
 
 /* decode stream samples [a, b) (clipped to what is kept) as one utterance; final: also tag it and emit FINAL */

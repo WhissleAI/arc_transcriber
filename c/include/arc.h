@@ -803,7 +803,7 @@ int arc_utt_trunk(const arc_result* r, int i, const float** rows, int* T, int* W
  * Records: PARTIAL (the open utterance's words so far; RNNT words are not revised, only the last word can still grow),
  * LIVE (every live_every_s of audio while an utterance is open, when hindi = LIVE or live_tags: provisional tags on the
  * words so far and, hindi = LIVE, a greedy re-translation with a local-agreement-2 stable prefix; 1step Arc Mini sends LIVE
- * for hindi = LIVE only, right after a PARTIAL whose words changed, at most once a second), FINAL (the
+ * for hindi = LIVE only, right after a PARTIAL whose words changed, at most once a second within an utterance), FINAL (the
  * utterance's arc_result: words with times, tags, heads, names, and arc_utt_hindi), TAGS (tags_every_ms: the tag layer and
  * linker on the open utterance's words and streamed frames so far, with per-word stability; the heads stay tentative
  * until the FINAL, which is computed as before). Times are stream seconds.

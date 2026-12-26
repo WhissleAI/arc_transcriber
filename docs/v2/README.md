@@ -173,7 +173,7 @@ In C, set `.hindi = ARC_AT2_HINDI_LIVE` and read `hindi` and `hindi_stable` of t
 - `hindi_stable` is the beginning on which two translations in a row agreed. It never changes until the final. The final line is a
   new, better translation, and may word that part differently.
 - The final line is the same as with `hindi="final"`.
-- 1step Arc Mini translates only when the words have changed, and at most once a second. The words come first: each `live` record
+- 1step Arc Mini translates only when the words have changed, and at most once a second within an utterance. The words come first: each `live` record
   follows the `partial` record with the same words.
 - A live translation runs inside `push`, so the next `push` waits for it. On an Apple M3 Pro with 2 threads and 1step Arc Mini 2.1.0
   it took 96 ms (median) and 302 ms (95th percentile). Per second of speech, live Hindi took 0.63 s of processor time in all,
