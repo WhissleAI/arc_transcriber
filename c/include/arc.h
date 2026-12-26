@@ -674,7 +674,8 @@ int arc_at2_set_names(arc_at2* m, const arc_name_entry* names, int n);
  * the words as heard (heard, words) beside the entry (entity); state "abstain" = unsure, candidate says what it may be;
  * src "list"; tag "LIST_TERM" when the words are no tagged name. 0 = off, as before. Not called: as the package says (its linker file
  * may turn the search on and carry its own cut-offs; without that mark it is off). Tested with
- * lists up to 500; with more entries nothing is "linked", the finds come back as "abstain" with their candidate. 0 / -1. */
+ * lists up to 3000: above 500 only a whole entry (or alias) links, a part of one comes back as "abstain" with its
+ * candidate; above 3000 everything does. 0 / -1. */
 int arc_at2_set_names_search(arc_at2* m, int on);
 /* 1step Arc Mini, experimental, medicine lists only: finished utterances are also LISTENED to for the names and aliases of
  * arc_at2_set_names' list. A second reading favours them; a whole listed name found there becomes a link (arc_name, src
@@ -926,7 +927,7 @@ void arc_at2_stream_stats(const arc_at2_stream* s, double* compute_s, double* au
  * --------------------------------------------------------------------------------------------------------------- */
 #define ARC_AT2_ASR 1      /* asr/: the streaming RNNT (ONNX Runtime): arc_at2_transcribe, arc_at2_stream_* */
 #define ARC_AT2_TAGS 2     /* tags/: the tag layer (libarc C): every head, arc_at2_tag_text / _tag_words */
-#define ARC_AT2_LINKER 4   /* tags/linker_q4.safetensors or tags/linker.safetensors: names linked to arc_at2_set_names' list */
+#define ARC_AT2_LINKER 4   /* tags/linker_q4.safetensors or tags/linker.safetensors: names linked to arc_at2_set_names' list (the first one that is there; a damaged one is not replaced by the other) */
 #define ARC_AT2_HINDI 8    /* hindi/: the Hindi line (ONNX Runtime), arc_utt_hindi */
 #define ARC_AT2_COMPONENTS_DEFAULT 0
 enum { ARC_AT2_PRECISION_AUTO = 0, ARC_AT2_PRECISION_INT8 = 1, ARC_AT2_PRECISION_FP32 = 2 };

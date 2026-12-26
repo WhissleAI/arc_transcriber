@@ -998,13 +998,13 @@ static void names_search(arc_at2* m, arc_result_build* R, const arc_at2_decoded*
   int no = arc_at2_list_offers(m->list, words, W, &of), S = 0, cap = no + d->n_spans + 1;
   arc_at2_find* sp = arc_calloc(sizeof *sp * (size_t)cap);
   const arc_at2_span** tag = arc_calloc(sizeof(void*) * (size_t)cap);
-  for (int i = 0; i < no; ++i) sp[S++] = (arc_at2_find){of[i].a, of[i].b, 0, of[i].sim, ARC_AT2_ABSTAIN, -1, 0};
+  for (int i = 0; i < no; ++i) sp[S++] = (arc_at2_find){of[i].a, of[i].b, 0, of[i].sim, ARC_AT2_ABSTAIN, -1, 0, 0};
   for (int i = 0; i < d->n_spans; ++i) {
     const arc_at2_span* s = &d->spans[i];
     if (s->head != he || s->w1 - s->w0 > 8 || !type_kind(hd->labels[s->label])) continue;
     int j = 0;
     while (j < no && (sp[j].a != s->w0 || sp[j].b != s->w1)) ++j;
-    if (j == no) j = S++, sp[j] = (arc_at2_find){s->w0, s->w1, 0, -1, ARC_AT2_ABSTAIN, -1, 0};
+    if (j == no) j = S++, sp[j] = (arc_at2_find){s->w0, s->w1, 0, -1, ARC_AT2_ABSTAIN, -1, 0, 0};
     sp[j].tagged = 1;
     tag[j] = s;
   }
@@ -1027,6 +1027,9 @@ static void names_search(arc_at2* m, arc_result_build* R, const arc_at2_decoded*
     arc_at2_link_res* res = arc_calloc(sizeof *res * (size_t)S);
     arc_at2_find* f = arc_malloc(sizeof *f * (size_t)(2 * S));
     arc_at2_link_spans(m->linker, m->pool, m->list, st, W, (const int(*)[2])w2, S, heard, res);
+    if (arc_at2_list_size(m->list) > m->rule.whole_n)
+      for (int i = 0; i < S; ++i)
+        if (res[i].n_cand) sp[i].whole = arc_at2_list_whole(m->list, res[i].cand[0], heard[i]);
     int n = arc_at2_search_decide(&m->rule, sp, res, S, arc_at2_list_size(m->list), f), kept = n;
     for (int i = 0; i < S; ++i) {   /* tagged names without an entry stay visible */
       int over = !sp[i].tagged;

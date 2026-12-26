@@ -188,14 +188,14 @@ int arc_at2_list_offers(const arc_at2_list* x, const char* const* words, int W, 
 
 /* ---- the rule: built-in values chosen on training-side clips, for lists of 10 to 500 */
 arc_at2_rule arc_at2_rule_read(const char* json, const char* on) {
-  arc_at2_rule r = {.82f, .1f, .82f, .9f, .3f, .5f, .6f, .2f, 0, 20, .9f, 500, on && !strcmp(on, "1")};
+  arc_at2_rule r = {.82f, .1f, .82f, .9f, .3f, .5f, .6f, .2f, 0, 20, .9f, 500, .8f, 3000, on && !strcmp(on, "1")};
   arc_json* j = json ? arc_json_parse(json, strlen(json)) : NULL;
   /* a value that is no number or out of range: the built-in one stays */
 #define V(k, lo, hi) { double x = arc_json_num(arc_json_get(j, #k), r.k); if (x >= lo && x <= hi) r.k = (float)x; }
 #define I(k, hi) { double x = arc_json_num(arc_json_get(j, #k), r.k); if (x >= 0 && x <= hi) r.k = (int)x; }
   if (j) {
     V(s50, 0, 1) V(slope, 0, 1) V(s_min, 0, 1) V(s_max, 0, 1) V(p_link, 0, 1) V(p_nil, 0, 1) V(lead, 0, 1) V(p_unsure, 0, 1) V(short_lead, 0, 1)
-    I(tagged, 1) I(short_n, 1e6) I(max_n, 1e6)
+    I(tagged, 1) I(short_n, 1e6) I(max_n, 1e6) I(whole_n, 1e6) V(whole_sim, 0, 1)
     arc_json_free(j);
   }
 #undef V
@@ -206,6 +206,18 @@ arc_at2_rule arc_at2_rule_read(const char* json, const char* on) {
 float arc_at2_search_floor(const arc_at2_rule* r, int n) {
   float s = r->s50 + r->slope * log10f((float)(n < 1 ? 1 : n) / 50.f);
   return s < r->s_min ? r->s_min : s > r->s_max ? r->s_max : s;
+}
+
+float arc_at2_list_whole(const arc_at2_list* x, int entry, const char* heard) {
+  char* h = arc_at2_spoken(heard);
+  double best = 0;
+  for (int r = 0; r < arc_at2_list_rows(x); ++r)
+    if (arc_at2_list_entry(x, r) == entry) {
+      double v = arc_at2_sound_sim(h, arc_at2_list_key(x, r));
+      if (v > best) best = v;
+    }
+  arc_free(h);
+  return (float)best;
 }
 
 typedef struct {
@@ -233,7 +245,7 @@ int arc_at2_search_decide(const arc_at2_rule* r, const arc_at2_find* sp, const a
     arc_at2_find f = sp[i];
     f.p = p;
     f.entry = res[i].cand[0];
-    if (p >= r->p_link && res[i].p_not_in_list < r->p_nil && p - p2 >= lead && list_n <= r->max_n) f.state = ARC_AT2_LINKED;
+    if (p >= r->p_link && res[i].p_not_in_list < r->p_nil && p - p2 >= lead && list_n <= r->max_n && (list_n <= r->whole_n || f.whole >= r->whole_sim)) f.state = ARC_AT2_LINKED;
     else if (p >= r->p_unsure) f.state = ARC_AT2_ABSTAIN;
     else continue;
     c[n] = (pick){f, n};
