@@ -5,8 +5,11 @@ examples/example_synth.wav when libarc has ONNX Runtime).
     make -C c shared ARC_ORT=/path/to/onnxruntime
     PYTHONPATH=bindings/python ARC_AT2_MODEL=/path/to/at2-full python docs/v2/gen_tags.py
 
+ARC_AT2_MINI=/path/to/at2-mini also notes the heads whose labels differ in 1step Arc Mini.
+
 Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see LICENSE.
 """
+import json
 import os
 import sys
 from pathlib import Path
@@ -139,6 +142,14 @@ def main():
     m = arc_at2.Model(model)
     info = m.info
     cat = m.catalog()
+    mini = {}   # head -> (its labels in 1step Arc Mini not in this bundle, this bundle's labels not in Mini)
+    if os.environ.get("ARC_AT2_MINI"):
+        with open(Path(os.environ["ARC_AT2_MINI"]) / "tags" / "tags.json", encoding="utf-8") as f:
+            ml = {h["name"]: h["labels"] for h in json.load(f)["heads"]}
+        for h in cat:
+            more, less = [l for l in ml[h.name] if l not in h.labels], [l for l in h.labels if l not in ml[h.name]]
+            if more or less:
+                mini[h.name] = (more, less, len(ml[h.name]))
     res = [(f'text "{t}"', m.tag_text(t)) for t in TEXTS]
     audio = []
     if arc_at2.backend() != "none":
@@ -177,7 +188,8 @@ def main():
     w("")
     w("## What a confidence means")
     w("")
-    w("1step Arc Full and Large ship `calibration.json`; 1step Arc Mini does not yet. Without that file, the numbers are the "
+    w("1step Arc Full and Large ship `calibration.json` with calibrated heads. The one of 1step Arc Mini only switches its "
+      "sound events off by default; its other numbers are uncalibrated. Without calibration, the numbers are the "
       "model's raw output: softmax or sigmoid probabilities, or regression values for `reg` heads. A raw 0.8 does not mean "
       "right 80 % of the time. Typed text in particular is out of distribution: the model was trained on ASR transcripts, so "
       "casing, digits and punctuation in typed text shift the scores. With `calibration.json`, libarc "
@@ -197,7 +209,7 @@ def main():
     w("| head | kind | labels | what |")
     w("|---|---|---|---|")
     for h in cat:
-        w(f"| [`{h.name}`](#{h.name}) | `{h.kind}` | {len(h.labels)} | {WHAT.get(h.name, '')} |")
+        w(f"| [`{h.name}`](#{h.name}) | `{h.kind}` | {len(h.labels)}{f' (Mini: {mini[h.name][2]})' if h.name in mini else ''} | {WHAT.get(h.name, '')} |")
     w("")
     for h in cat:
         w(f"### {h.name}")
@@ -224,6 +236,11 @@ def main():
             w("</details>")
         else:
             w(f"Labels: {shown}")
+        if h.name in mini:
+            more, less, _ = mini[h.name]
+            w("")
+            w("1step Arc Mini " + " and ".join((["also has " + ", ".join(f"`{l}`" for l in more)] if more else []) +
+                                              (["lacks " + ", ".join(f"`{l}`" for l in less)] if less else [])) + ".")
         w("")
     OUT.write_text("\n".join(L) + "\n")
     print(f"wrote {OUT} ({len(cat)} heads)")
