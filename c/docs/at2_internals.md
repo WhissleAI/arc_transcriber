@@ -56,7 +56,7 @@ name (person, team, organization, place, product, event, law, work, space kinds;
 |---|---|
 | `tags.json` | dims, the heads in output order (name, kind, size, labels, regression z-stats), linker dims and thresholds |
 | `tags.safetensors` | tag layer, float32 (85 MB); `--int8`: int8 linear weights + float16 row scales (25 MB) |
-| `linker.safetensors` | names linker, float32 (203 MB, mostly the 262,144 x 192 n-gram table); `--bag-f16`: 103 MB |
+| `linker_q4.safetensors` or `linker.safetensors` | names linker, optional. The 262,144 x 192 n-gram table is nearly all of it: float32 203 MB, float16 103 MB, 8-bit 54 MB, 4-bit 28 MB. The first file that is there is used; a damaged one is not replaced by the other. Libraries before 1.8.4 do not open a model whose `linker.safetensors` has an 8-bit or 4-bit table, so ship that one as `linker_q4.safetensors`, which they ignore |
 | `tokenizer.model` | the ASR SentencePiece model (BPE, 1,024 pieces): words are re-tokenised one by one |
 
 ### Tag layer
@@ -124,6 +124,38 @@ in one matrix product; the top 32 are reranked with 15 string / sound-alike feat
 the list check (an exact name / alias, or a partial name held by one entry) and the string snap (difflib ratio,
 phonetic key) turn `not_in_list` / `abstain` into `linked` (`arc_name.via` "alias", "partial", "snap"). Thresholds
 `t_link` / `t_nil` (0.5) are in `tags.json`.
+
+### Looking for the list in all words (1.8.4)
+
+`arc_at2_set_names_search(m, 1)`: every run of 1 to 5 words that sounds like a list entry is offered to the linker, tagged as a
+name or not, and one rule decides. The older check of tagged names does not run then. The transcript never changes; each record
+has the words as heard beside the entry. A package can switch it on itself: metadata `names_search` = `1` in the linker file, which
+may also carry its own cut-offs (`names_rule`). Without that mark it is off.
+
+- sound score needed: .82 + .1 log10(entries / 50), never below .82 or above .90
+- linker: confidence at least .3, "not in the list" below .5, lead over the second entry at least .6 (.9 for lists up to 20)
+- 501 to 3,000 entries: only a whole entry or alias links; a part of one ("sugar" for "invert sugar") comes back as `abstain`
+- above 3,000: nothing links, everything comes back as `abstain` with its candidate
+
+A missing linker file, or one that cannot be read, does not stop the model: `arc_at2_set_names` then fails and says which.
+
+Measured with 1step Arc Mini's 60,000 save, on what it heard. Right: listed terms said that were linked. False: links per 1,000
+words to entries not said, away from any known term. 95% ranges by recording.
+
+| held-out speech, entries | right | false | another entry linked when the term is not listed |
+|---|---|---|---|
+| 10 | 79% (74 to 82) | 0 | .2% (0 to .5) |
+| 50 | 80% (75 to 84) | 0 | 2.2% (.8 to 3.3) |
+| 200 | 80% (75 to 83) | .1 (0 to .3) | 2.3% (1.2 to 3.3) |
+| 500 | 78% (73 to 81) | .5 (.2 to 1.0) | 2.0% (.9 to 3.6) |
+| 1,000 | 77% (72 to 80) | 0 | 1.1% (.4 to 2.0) |
+| 3,000 | 75% (70 to 78) | .3 (0 to .7) | .9% (.3 to 1.7) |
+
+- Weak kinds: people 58%, medicines in accented speech 24% (200 entries). Medicines are mostly lost in hearing.
+- General medical terms (Eka) fall from 51% to 46% at 1,000 entries because parts of an entry no longer link.
+- Labels corrected after looking: the first count called a link false when the entry was in fact said but missing from the labels.
+  These figures leave such links out. The rule was not changed for that recount, but its settings for short and for long lists were
+  chosen, on training-side clips, after this held-out set had been looked at, so it is not a blind test of those.
 
 ### Parity (40 reference clips: 12 held-out test sources x 3 + 4 LibriSpeech test-clean, 295 s)
 
