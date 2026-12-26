@@ -24,8 +24,8 @@ Library versions of the C runtime in `c/` (`ARC_VERSION`). The ABI has been 2 th
   come out exactly as in 1.8.3. The order of separate numbers is not checked, because Hindi often turns it round. A number said in
   groups keeps them ("forty two seventeen" is "42 17"); a year stays one number (1995). Measured with 1step Arc Mini 2.1.0: in 1,050
   made-up numbers of 2 to 8 groups (tens, teens, single digits, "oh", "zero", hundreds, "double" / "triple", with and without pauses)
-  all digits were right in 1,031 and 19 sentences had no Hindi (1.8.3: 212 right). On 150 ordinary test sentences the score fell from
-  65.05 to 63.71 chrF, mostly because 3 of them have no Hindi now; these sentences were run twice while the rules were made.
+  all digits were right in 1,037 and 13 sentences had no Hindi (on a first set of 1,050, 1.8.3 had 212 right). On 150 ordinary test sentences the score fell from
+  65.05 to 63.72 chrF, mostly because 3 of them have no Hindi now; these sentences were run three times while the rules were made.
 - Fixed: several tables of the names linker were built at first use without a lock. Two engines on two threads could both build them, and
   a first search or link could read a half-made table. `make tsan` runs the test for it under the thread sanitizer.
 - Changed: a names linker file with a scale of 0 or less is refused. An unreadable link in a model folder is reported as "is there
