@@ -3,7 +3,7 @@
 Library versions of the C runtime in `c/` (`ARC_VERSION`). The ABI has been 2 throughout. Model versions are listed on the
 [model page](https://huggingface.co/WhissleAI/arc-transcriber).
 
-## 1.8.4 (candidate, not released)
+## 1.8.4 (2026-12-26)
 
 - New: `arc_at2_set_names_search` (Python: `Model.set_names_search`). The names list is looked for in all words, not only in words
   tagged as names, so that lists of medicines, products or part names work. A run of up to five words that sounds like an entry is
