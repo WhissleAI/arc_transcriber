@@ -38,17 +38,23 @@ static void unit(void) {
   row(brk, 3, 1, r); CHECK(near_(r[7], u), "after a break nothing is owed twice");
 }
 
-static void check_merge(void) {
-  char *names[] = {"Tricor", "Metformin", "Diltiazem CD"};
+static void check_links(void) {
+  char* names[] = {"Tricor", "Metformin", "Diltiazem CD", "Metformine"};
+  int entry[] = {0, 1, 2, 3}, one[] = {0, 1, 2, 1};
   arc_ext_word b[] = {{"Take", 0, 1}, {"met", 1, 2}, {"foreman,", 2, 3}, {"please.", 3, 4}};
   arc_ext_word h[] = {{"Take", 0, 1}, {"Metformin", 1, 3}, {"Tricor.", 3, 4}};
-  int n = 0;
-  arc_ext_word* o = arc_at2_listen_merge(b, 4, h, 3, names, 3, .65, &n);
-  CHECK(n == 3 && !strcmp(o[1].text, "Metformin,") && near_(o[1].start, 1) && near_(o[1].end, 3), "a name that sounds right is taken over, with times and comma");
-  CHECK(n == 3 && !strcmp(o[2].text, "please."), "a name that does not sound right is not");
+  arc_listen_link* o;
+  int n = arc_at2_listen_links(b, 4, h, 3, names, entry, 3, .65, &o);
+  CHECK(n == 1 && o[0].a == 1 && o[0].b == 3 && o[0].name == 1 && o[0].second < o[0].sim - .05f, "the name that sounds right is linked, the other is not");
   arc_free(o);
-  o = arc_at2_listen_merge(b, 4, b, 4, names, 3, .65, &n);
-  CHECK(n == 4 && !strcmp(o[2].text, "foreman,"), "nothing to take over: the plain words");
+  n = arc_at2_listen_links(b, 4, h, 3, names, entry, 4, .65, &o);
+  CHECK(n == 1 && o[0].second > o[0].sim - .05f, "a second entry as close: unsure");
+  arc_free(o);
+  n = arc_at2_listen_links(b, 4, h, 3, names, one, 4, .65, &o);
+  CHECK(n == 1 && o[0].second < o[0].sim - .05f, "its own alias is no second entry");
+  arc_free(o);
+  n = arc_at2_listen_links(b, 4, b, 4, names, entry, 4, .65, &o);
+  CHECK(n == 0, "nothing listed: no link");
   arc_free(o);
 }
 
@@ -105,7 +111,8 @@ static void whole(const char* dir, const char* wav) {
   rec *p0 = live_of(m, y, (size_t)n, 1), *a0 = live_of(m, y, (size_t)n, 0);
   t[0] = text_of(arc_at2_transcribe(m, y, (size_t)n, NULL));
   CHECK(!arc_at2_set_listen(m, 2, 3) && !arc_at2_set_names(m, nm, 2), "set");
-  free(text_of(arc_at2_transcribe(m, y, (size_t)n, NULL)));
+  t[3] = text_of(arc_at2_transcribe(m, y, (size_t)n, NULL));
+  CHECK(!strcmp(t[0], t[3]), "the transcript is the same while listening");
   rec* p1 = live_of(m, y, (size_t)n, 1);
   CHECK(p0->s[0] && !strcmp(p0->s, p1->s), "live, unfinished text is the same while listening");
   CHECK(!arc_at2_set_listen(m, 0, 0), "off");
@@ -123,7 +130,7 @@ static void whole(const char* dir, const char* wav) {
 
 int main(void) {
   unit();
-  check_merge();
+  check_links();
   CHECK(near_(arc_at2_search_floor(50), .82f) && near_(arc_at2_search_floor(10), .7501f) && arc_at2_search_floor(1000) == .9f, "the search gets stricter with the list");
   const char *d = getenv("ARC_AT2_MINI"), *w = getenv("ARC_AT2_WAV16");
   if (d && w) whole(d, w); else printf("model part skipped (ARC_AT2_MINI, ARC_AT2_WAV16)\n");

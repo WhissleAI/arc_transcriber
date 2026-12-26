@@ -55,7 +55,7 @@ static char* join(char* const* w, int a, int b) {
   return o;
 }
 
-int arc_at2_listen_takes(char* const* b, int nb, char* const* h, int nh, char* const* keys, int nk, double th, arc_listen_take** out) {
+int arc_at2_listen_takes(char* const* b, int nb, char* const* h, int nh, char* const* keys, int nk, double th, int same, arc_listen_take** out) {
   int mx = 0, n = 0;
   char** kv = arc_malloc(sizeof(char*) * (size_t)(nk + 1));
   int* kn = arc_malloc(sizeof(int) * (size_t)(nk + 1));
@@ -87,9 +87,15 @@ int arc_at2_listen_takes(char* const* b, int nb, char* const* h, int nh, char* c
     blocks(vh, 0, nh, vb, 0, nb, mp, run);
     for (int t = 0; t < n; ++t) {
       arc_listen_take c = o[t];
-      int same = 1, lo = 0, hi = nb;
-      for (int q = c.x; q < c.y; ++q) same &= mp[q] >= 0;
-      if (same) continue;
+      int kept = 1, lo = 0, hi = nb;
+      for (int q = c.x; q < c.y; ++q) kept &= mp[q] >= 0;
+      if (kept) {
+        c.s = mp[c.x], c.e = mp[c.y - 1] + 1, c.sim = 1;
+        int clash = 0;
+        for (int q = 0; q < m; ++q) clash |= o[q].s < c.e && o[q].e > c.s;
+        if (same && !clash) o[m++] = c;
+        continue;
+      }
       for (int q = 0; q < c.x; ++q)
         if (mp[q] + 1 > lo) lo = mp[q] + 1;
       for (int q = c.y; q < nh; ++q)
@@ -150,56 +156,34 @@ static void drop(char** t, int n) {
   for (int i = 0; i < n; ++i) arc_free(t[i]);
   arc_free(t);
 }
-static size_t tail(const char* s) {   /* where the closing punctuation starts */
-  size_t l = strlen(s);
-  while (l && strchr(".,?!;:", s[l - 1])) --l;
-  return l;
-}
 
-arc_ext_word* arc_at2_listen_merge(const arc_ext_word* b, int nb, const arc_ext_word* h, int nh, char* const* names, int n, double th, int* nw) {
-  int *ob, *oh, tb, thn;
+int arc_at2_listen_links(const arc_ext_word* b, int nb, const arc_ext_word* h, int nh, char* const* names, const int* entry, int n,
+                         double th, arc_listen_link** out) {
+  int *ob, *oh, tb, thn, k = 0;
   char **B = tokens(b, nb, &ob, &tb), **H = tokens(h, nh, &oh, &thn), **K = arc_malloc(sizeof(char*) * (size_t)(n + 1));
   for (int i = 0; i < n; ++i) K[i] = arc_at2_spoken(names[i]);
   arc_listen_take* t;
-  int m = arc_at2_listen_takes(B, tb, H, thn, K, n, th, &t);
-  size_t bytes = 1;
-  for (int i = 0; i < nb; ++i) bytes += strlen(b[i].text) + 1;
-  for (int i = 0; i < nh; ++i) bytes += strlen(h[i].text) + 8;
-  for (int i = 0; i < nb; ++i) bytes += strlen(b[i].text);
-  arc_ext_word* o = arc_malloc(sizeof *o * (size_t)(nb + nh + 1) + bytes);
-  char* p = (char*)(o + nb + nh + 1);
-  int k = 0;
-  for (int i = 0; i < nb;) {
-    const arc_listen_take* c = NULL;
-    for (int q = 0; q < m && !c; ++q) {   /* whole written words only, on both sides */
-      const arc_listen_take* z = &t[q];
-      if (ob[z->s] == i && (!z->s || ob[z->s - 1] != i) && (z->e == tb || ob[z->e] != ob[z->e - 1]) &&
-          (!z->x || oh[z->x - 1] != oh[z->x]) && (z->y == thn || oh[z->y] != oh[z->y - 1]))
-        c = z;
-    }
-    if (!c) {
-      strcpy(p, b[i].text);
-      o[k++] = (arc_ext_word){p, b[i].start, b[i].end};
-      p += strlen(p) + 1;
-      ++i;
-      continue;
-    }
-    int last = ob[c->e - 1], h0 = oh[c->x], h1 = oh[c->y - 1], cnt = h1 - h0 + 1;
-    float t0 = b[i].start, d = (b[last].end - t0) / (float)cnt;
-    for (int q = h0; q <= h1; ++q) {
-      strcpy(p, h[q].text);
-      if (q == h1) strcpy(p + tail(p), b[last].text + tail(b[last].text));
-      o[k++] = t0 < 0 ? (arc_ext_word){p, -1, -1} : (arc_ext_word){p, t0 + d * (float)(q - h0), t0 + d * (float)(q - h0 + 1)};
-      p += strlen(p) + 1;
-    }
-    i = last + 1;
+  int m = arc_at2_listen_takes(B, tb, H, thn, K, n, th, 1, &t);
+  arc_listen_link* o = arc_malloc(sizeof *o * (size_t)(m + 1));
+  for (int q = 0; q < m; ++q) {
+    const arc_listen_take* z = &t[q];
+    if ((z->s && ob[z->s - 1] == ob[z->s]) || (z->e < tb && ob[z->e] == ob[z->e - 1])) continue;   /* inside a written word */
+    char* x = join(B, z->s, z->e);
+    double second = 0;
+    for (int i = 0; i < n; ++i)
+      if (entry[i] != entry[z->key]) {
+        double v = arc_at2_sound_sim(x, K[i]);
+        if (v > second) second = v;
+      }
+    o[k++] = (arc_listen_link){ob[z->s], ob[z->e - 1] + 1, z->key, (float)arc_at2_sound_sim(x, K[z->key]), (float)second};
+    arc_free(x);
   }
-  *nw = k;
   arc_free(t);
   drop(B, tb);
   drop(H, thn);
   drop(K, n);
   arc_free(ob);
   arc_free(oh);
-  return o;
+  *out = o;
+  return k;
 }

@@ -340,9 +340,9 @@ class Model:
             _raise("set_names_search")
 
     def set_listen(self, start: float = 2.0, cont: float = 3.0):
-        """experimental, medicine lists only: finished text also LISTENS for the names of set_names (a second, list-aware
-        reading; a listed name is taken over only where the plain words sound like it). Live text stays plain. 0, 0 = off
-        (the default: output identical to before)."""
+        """experimental, medicine lists only: finished utterances are read a second time with the names of set_names in
+        mind; listed names found there come back as links (src "listen") beside the words as heard. The transcript never
+        changes. 0, 0 = off (the default)."""
         if not hasattr(self._lib, "arc_at2_set_listen"):
             raise UnsupportedError("set_listen is not in this libarc", L.E_UNSUPPORTED)
         if self._lib.arc_at2_set_listen(self._handle(), start, cont):

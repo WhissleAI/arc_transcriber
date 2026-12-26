@@ -56,7 +56,10 @@ struct arc_at2 {
   int search;                        /* arc_at2_set_names_search */
   float listen_start, listen_cont;   /* arc_at2_set_listen: 0 = off */
   char** listen;                     /* the list's names and aliases, as given and in lower case */
+  int* listen_e;                     /* the entry each belongs to */
   int n_listen;
+  arc_listen_link* heard;            /* the listening finds of the utterance being read out */
+  int n_heard;
 };
 
 /* ------------------------------------------------------------------ errors (arc_last_error / arc_last_error_code) */
@@ -139,12 +142,15 @@ static void listen_apply(arc_at2* m) {
 static void listen_free(arc_at2* m) {
   for (int i = 0; i < m->n_listen; ++i) arc_free(m->listen[i]);
   arc_free(m->listen);
+  arc_free(m->listen_e);
   m->listen = NULL;
+  m->listen_e = NULL;
   m->n_listen = 0;
 }
 
-static void listen_add(arc_at2* m, const char* x) {
+static void listen_add(arc_at2* m, const char* x, int entry) {
   if (!x || !x[0]) return;
+  m->listen_e[m->n_listen] = m->listen_e[m->n_listen + 1] = entry;
   m->listen[m->n_listen++] = arc_strdup(x);
   char* y = arc_strdup(x);
   for (char* c = y; *c; ++c) *c = (char)arc_tolower((unsigned char)*c);
@@ -155,10 +161,10 @@ static void listen_list(arc_at2* m, const arc_name_entry* names, int n) {
   listen_free(m);
   int k = 0;
   for (int i = 0; i < n; ++i) k += 1 + (names[i].n_aliases > 0 ? names[i].n_aliases : 0);
-  if (k) m->listen = arc_calloc(sizeof(char*) * (size_t)(2 * k));
+  if (k) m->listen = arc_calloc(sizeof(char*) * (size_t)(2 * k)), m->listen_e = arc_calloc(sizeof(int) * (size_t)(2 * k));
   for (int i = 0; i < n; ++i) {
-    listen_add(m, names[i].name);
-    for (int j = 0; j < names[i].n_aliases; ++j) listen_add(m, names[i].aliases[j]);
+    listen_add(m, names[i].name, i);
+    for (int j = 0; j < names[i].n_aliases; ++j) listen_add(m, names[i].aliases[j], i);
   }
   if (m->moon && m->listen_cont > 0) listen_apply(m);
 }
@@ -237,23 +243,26 @@ static arc_ext_word* moon_ext(const arc_result* t, float off, int* nw) {
 }
 
 #define LISTEN_SIM .65   /* chosen on half of the speakers of the confirmation set */
-/* the finished words of pcm: the plain transcript; while listening for a list, with its names taken over where they sound right */
-static arc_ext_word* moon_final(arc_at2* m, const float* pcm, size_t n, const arc_result* t, int beams, int one_utt, float off, int* nw) {
-  arc_ext_word* ew = moon_ext(t, off, nw);
-  if (!(m->listen_cont > 0) || !m->n_listen || !*nw) return ew;
+#define LISTEN_LEAD .05f   /* a second entry this close: unsure */
+/* listening: read the finished pcm a second time with the list, and keep the listed names it holds as links to the plain
+ * words ew (m->heard, for the read-out that follows). The transcript itself stays as it is. */
+static void moon_listen(arc_at2* m, const float* pcm, size_t n, const arc_ext_word* ew, int nw, int beams, int one_utt) {
+  if (!(m->listen_cont > 0) || !m->n_listen || !nw) return;
   arc_result* u = moon_words(m, pcm, n, beams, one_utt, 1, NULL, NULL);
-  if (!u) {   /* the plain words stand */
+  if (!u) {
     arc_clearerr();
-    return ew;
+    return;
   }
-  int nh = 0, k = 0;
-  arc_ext_word* eh = moon_ext(u, off, &nh);
-  arc_ext_word* o = arc_at2_listen_merge(ew, *nw, eh, nh, m->listen, m->n_listen, LISTEN_SIM, &k);
-  *nw = k;
+  int nh = 0;
+  arc_ext_word* eh = moon_ext(u, 0, &nh);
+  m->n_heard = arc_at2_listen_links(ew, nw, eh, nh, m->listen, m->listen_e, m->n_listen, LISTEN_SIM, &m->heard);
   arc_free(eh);
-  arc_free(ew);
   arc_result_free(u);
-  return o;
+}
+static void heard_clear(arc_at2* m) {
+  arc_free(m->heard);
+  m->heard = NULL;
+  m->n_heard = 0;
 }
 
 int arc_at2_set_hindi(arc_at2* m, int on, const arc_at2_hindi_config* c, char* err, size_t err_len) {
@@ -1055,6 +1064,76 @@ static void names_search(arc_at2* m, arc_result_build* R, const arc_at2_decoded*
   arc_free(tag);
 }
 
+/* the listening finds beside the names already there: a linked name stays, an unlinked one on the same words gives way */
+static void names_heard(arc_at2* m, arc_result_build* R, const char* const* words, const wtime* ws, int nw) {
+  arc_arena* A = R->arena;
+  arc_name* nm = arc_arena_alloc(A, sizeof(arc_name) * (size_t)(R->n_names + m->n_heard + 1));
+  int n = 0;
+  unsigned char* used = arc_calloc((size_t)m->n_heard + 1);
+  float eps = 1e-4f;
+  for (int i = 0; i < m->n_heard; ++i) {
+    const arc_listen_link* h = &m->heard[i];
+    if (h->b > nw) used[i] = 1;
+    for (int j = 0; j < R->n_names && !used[i]; ++j) {
+      const arc_name* x = &R->names[j];
+      used[i] = x->kb_index >= 0 && x->start < ws[h->b - 1].end - eps && x->end > ws[h->a].start + eps;
+    }
+  }
+  for (int j = 0; j < R->n_names; ++j) {
+    const arc_name* x = &R->names[j];
+    int gone = 0;
+    for (int i = 0; i < m->n_heard; ++i)
+      if (!used[i]) gone |= x->start < ws[m->heard[i].b - 1].end - eps && x->end > ws[m->heard[i].a].start + eps;
+    if (!gone) nm[n++] = *x;
+  }
+  for (int i = 0; i < m->n_heard; ++i) {
+    if (used[i]) continue;
+    const arc_listen_link* h = &m->heard[i];
+    int e = m->listen_e[h->name], first = 0, sure = h->sim - h->second > LISTEN_LEAD;
+    while (m->listen_e[first] != e) ++first;   /* the entry's name as given comes first */
+    arc_name* x = &nm[n++];
+    memset(x, 0, sizeof *x);
+    size_t len = 1;
+    for (int w = h->a; w < h->b; ++w) len += strlen(words[w]) + 1;
+    char* t = arc_arena_alloc(A, len);
+    t[0] = 0;
+    arc_word* aw = arc_arena_alloc(A, sizeof(arc_word) * (size_t)(h->b - h->a + 1));
+    memset(aw, 0, sizeof(arc_word) * (size_t)(h->b - h->a + 1));
+    for (int w = h->a; w < h->b; ++w) {
+      if (w > h->a) strcat(t, " ");
+      strcat(t, words[w]);
+      aw[w - h->a] = (arc_word){.text = arc_arena_strdup(A, words[w]), .start = ws[w].start, .end = ws[w].end, .tag = "LIST_TERM", .tag_begin = w == h->a, .conf = -1.0f};
+    }
+    x->start = ws[h->a].start;
+    x->end = ws[h->b - 1].end;
+    x->tag = "LIST_TERM";
+    x->heard = t;
+    x->model_entity = arc_arena_strdup(A, m->listen[first]);
+    x->entity = sure ? x->model_entity : NULL;
+    x->kb_index = sure ? e : -1;
+    x->state = arc_at2_state_name(sure ? ARC_AT2_LINKED : ARC_AT2_ABSTAIN);
+    x->p = h->sim;
+    x->model_p = -1.0f;
+    x->src = "listen";
+    x->snap_score = x->span_p = -1.0f;
+    x->show = 1;
+    x->n_words = h->b - h->a;
+    x->words = aw;
+    x->candidate = sure ? NULL : x->model_entity;
+    x->candidate_kb_index = sure ? -1 : e;
+    x->candidate_p = sure ? -1.0f : h->sim;
+  }
+  for (int i = 1; i < n; ++i)
+    for (int j = i; j > 0 && nm[j].start < nm[j - 1].start; --j) {
+      arc_name t = nm[j];
+      nm[j] = nm[j - 1];
+      nm[j - 1] = t;
+    }
+  arc_free(used);
+  R->names = nm;
+  R->n_names = n;
+}
+
 /* E: the encoder's early layers for models that read them (arc_at2_tags_run_early), or NULL */
 static arc_result* run_ex(arc_at2* m, const float* H, const float* E, int T, const wtime* ws, int nw, const char* text, float t0, float t1,
                           const arc_options* o, int hindi_beam, live_ctx* lc) {
@@ -1274,6 +1353,7 @@ static arc_result* run_ex(arc_at2* m, const float* H, const float* E, int T, con
     arc_free(heard);
     arc_free(src);
   }
+  if (want_names && m->n_heard) names_heard(m, R, words, ws, nw);
   arc_at2_decoded_free(&d);
   arc_at2_tag_out_free(&to);
   arc_free(words);
@@ -1340,7 +1420,8 @@ arc_result* arc_at2_transcribe(arc_at2* m, const float* pcm, size_t n, const arc
     int T = 0, nw = 0;
     arc_result* t = moon_words(m, pcm, n, o ? o->beams : 0, o ? o->one_utterance : 0, 0, m->tags ? &H : NULL, &T);
     if (!t) return NULL;
-    arc_ext_word* ew = moon_final(m, pcm, n, t, o ? o->beams : 0, o ? o->one_utterance : 0, 0.0f, &nw);
+    arc_ext_word* ew = moon_ext(t, 0.0f, &nw);
+    if (!o || o->names || !o->trunk) moon_listen(m, pcm, n, ew, nw, o ? o->beams : 0, o ? o->one_utterance : 0);
     arc_result* r;
     if (m->tags) r = arc_at2_tag_words(m, H, T, ew, nw, o);
     else {
@@ -1357,6 +1438,7 @@ arc_result* arc_at2_transcribe(arc_at2* m, const float* pcm, size_t n, const arc
       arc_free(text);
       arc_free(ws);
     }
+    heard_clear(m);
     if (r) ((arc_result*)r)->audio_s = (float)n / 16000.0f;
     arc_free(ew);
     arc_free_floats(H);
@@ -1851,7 +1933,7 @@ static void moon_utt(arc_at2_stream* s, long a, long b, int final) {
   arc_result* t = moon_words(s->m, pcm, (size_t)(b - a), final ? 0 : 1, 1, 0, final && s->m->tags ? &H : NULL, &T);
   if (!t) return;
   float off = (float)(a / 16000.0);
-  arc_ext_word* ew = final ? moon_final(s->m, pcm, (size_t)(b - a), t, 0, 1, off, &nw) : moon_ext(t, off, &nw);   /* live text stays plain */
+  arc_ext_word* ew = moon_ext(t, off, &nw);
   char* text = join_ext(ew, nw);
   if (!final) {
     if (nw) moon_emit(s, ARC_AT2_OUT_PARTIAL, ew, nw, text, NULL, NULL, 0);
@@ -1868,7 +1950,9 @@ static void moon_utt(arc_at2_stream* s, long a, long b, int final) {
       o.events = !s->c.no_events;
       o.trunk = 1;
       int hb = s->c.hindi != ARC_AT2_HINDI_OFF && s->m->hindi ? s->c.hindi_beam : -1;
+      if (o.names) moon_listen(s->m, pcm, (size_t)(b - a), ew, nw, 0, 1);
       r = run_ex(s->m, H, NULL, T, ws, nw, text, off, off + T * 0.08f, &o, hb, NULL);
+      heard_clear(s->m);
       arc_free(ws);
     }
     moon_emit(s, ARC_AT2_OUT_FINAL, ew, nw, text, r, NULL, (float)(arc_time_ms() - t0));

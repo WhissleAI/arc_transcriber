@@ -674,11 +674,13 @@ int arc_at2_set_names(arc_at2* m, const arc_name_entry* names, int n);
  * the words as heard (heard, words) beside the entry (entity); state "abstain" = unsure, candidate says what it may be;
  * src "list"; tag "LIST_TERM" when the words are no tagged name. 0 (default) = as before. 0 / -1. */
 int arc_at2_set_names_search(arc_at2* m, int on);
-/* 1step Arc Mini, experimental, medicine lists only: finished text also LISTENS for the names and aliases of
- * arc_at2_set_names' list. A second reading favours them; a whole listed name is taken over only where the plain words
- * sound like it. Live (unfinished) text stays plain. start / cont: the pull on a name's first token / on each next one
- * (2 and 3 were tested); 0, 0 = off (default: output identical to before). Costs a second transcript decode per finished
- * utterance. Works with a model that has no names linker. Kept until changed. 0 / -1. */
+/* 1step Arc Mini, experimental, medicine lists only: finished utterances are also LISTENED to for the names and aliases of
+ * arc_at2_set_names' list. A second reading favours them; a whole listed name found there becomes a link (arc_name, src
+ * "listen") beside the words as heard, only where these sound like it. The transcript is never changed. state "abstain":
+ * a second entry sounds nearly as close (candidate: the closer one) - ask. Live (unfinished) text is not listened to.
+ * start / cont: the pull on a name's first token / on each next one (2 and 3 were tested); 0, 0 = off (default: output
+ * identical to before). Costs a second transcript decode per finished utterance. Needs the tag layer, not the names
+ * linker. Kept until changed. 0 / -1. */
 int arc_at2_set_listen(arc_at2* m, float start, float cont);
 /* One utterance of 16 kHz mono float PCM: the words, tags, heads and names. opt: names (link to the list, default 1
  * when a list is set), events (frame events, default 1); NULL = defaults. NULL on failure (arc_last_error). */
