@@ -22,6 +22,10 @@ Library versions of the C runtime in `c/` (`ARC_VERSION`). The ABI has been 2 th
 - New: `arc_at2_word_cover` (Python: `Model.word_cover`), the stretch of sound to mute so that a word is very likely hidden whole. It needs
   margins measured for the package and fails without them. How exact word times are: `docs/v2/README.md`.
 
+- Fixed: a damaged names linker file could make the library read outside its memory (1.8.0 to 1.8.2). It took a
+  `tags/linker.safetensors` with values that are not numbers, and a names list. Such a file is now refused: at opening, or by
+  `arc_at2_set_names` if the damage is in the large name table. Intact files are not affected; their results are the same.
+
 ## 1.8.2 (2026-12-24)
 
 - Text handling no longer depends on the system locale: under a UTF-8 locale, words with accented or other non-ASCII letters could

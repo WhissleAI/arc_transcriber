@@ -691,7 +691,7 @@ int arc_at2_set_names(arc_at2* m, const arc_name_entry* names, int n) {
   if (n > 0 && !m->linker) FAIL_INT(ARC_E_STATE, "arc_at2_set_names: the names linker is not loaded (ARC_AT2_LINKER in arc_at2_config.components)");
   arc_at2_list* x = n > 0 ? arc_at2_list_new(m->linker, m->pool, names, n) : NULL;
   if (n > 0 && !x) {
-    tag_err(ARC_E_NOMEM);
+    tag_err(ARC_E_MODEL);
     return -1;   /* the old list stays */
   }
   arc_at2_list_free(m->list);
