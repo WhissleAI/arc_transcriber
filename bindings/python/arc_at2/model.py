@@ -170,9 +170,10 @@ def _result(lib, rp, typed=False) -> Result:
             p = np.ctypeslib.as_array(h.p, shape=(h.rows * h.n,)).reshape(h.rows, h.n).copy() if h.rows and h.n else np.zeros((0, h.n), np.float32)
             heads[_s(h.head)] = Head(_s(h.head), _s(h.kind), labels, p, _s(h.label), float(h.label_p))
         hindi = _s(lib.arc_utt_hindi(rp, i))
+        why = _s(lib.arc_utt_hindi_why(rp, i)) if hasattr(lib, "arc_utt_hindi_why") else None
         utts.append(Utterance(_s(u.text) or "", float(u.start), float(u.end), words, tags,
                               Label(_s(u.intent.label), float(u.intent.p)) if u.intent.label else None,
-                              Label(_s(u.act.label), float(u.act.p)) if u.act.label else None, heads, hindi))
+                              Label(_s(u.act.label), float(u.act.p)) if u.act.label else None, heads, hindi, why))
     names = []
     for i in range(r.n_names):
         x = r.names[i]
@@ -330,6 +331,23 @@ class Model:
         arr, n, keep = _name_entries(list(names))
         if self._lib.arc_at2_set_names(self._handle(), arr if n else None, n):
             _raise("set_names")
+
+    def set_names_search(self, on: bool = True):
+        """look for the names list in all words, not only in tagged names (medicines, products, part names ...). The
+        text never changes: each name keeps the words as heard beside the list entry; state "abstain" = unsure."""
+        if not hasattr(self._lib, "arc_at2_set_names_search"):
+            raise UnsupportedError("set_names_search is not in this libarc", L.E_UNSUPPORTED)
+        if self._lib.arc_at2_set_names_search(self._handle(), int(on)):
+            _raise("set_names_search")
+
+    def set_listen(self, start: float = 2.0, cont: float = 3.0):
+        """experimental, medicine lists only: finished utterances are read a second time with the names of set_names in
+        mind; listed names found there come back as links (src "listen") beside the words as heard. The transcript never
+        changes. 0, 0 = off (the default)."""
+        if not hasattr(self._lib, "arc_at2_set_listen"):
+            raise UnsupportedError("set_listen is not in this libarc", L.E_UNSUPPORTED)
+        if self._lib.arc_at2_set_listen(self._handle(), start, cont):
+            _raise("set_listen")
 
     def set_lookahead(self, lookahead: Optional[str]):
         if self._lib.arc_at2_set_lookahead(self._handle(), _enc(lookahead)):

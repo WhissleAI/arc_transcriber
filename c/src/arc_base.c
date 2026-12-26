@@ -2,6 +2,7 @@
  * Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see LICENSE. */
 #define _GNU_SOURCE
 #include "arc_base.h"
+#include "arc_once.h"
 
 #include <math.h>
 #include <stdarg.h>
@@ -22,6 +23,7 @@
 #endif
 #else
 #include <pthread.h>
+#include <sched.h>
 #include <sys/resource.h>
 #if defined(__linux__)
 #include <sys/syscall.h>
@@ -298,6 +300,23 @@ static inline void cpu_relax(void) {
 #elif defined(_MSC_VER) && defined(_M_ARM64)
   __yield();
 #endif
+}
+
+void arc_once(arc_once_flag* f, void (*fn)(void)) {
+  if (atomic_load_explicit(&f->state, memory_order_acquire) == 2) return;
+  int none = 0;
+  if (atomic_compare_exchange_strong(&f->state, &none, 1)) {
+    fn();
+    atomic_store_explicit(&f->state, 2, memory_order_release);
+    return;
+  }
+  while (atomic_load_explicit(&f->state, memory_order_acquire) != 2) {
+#ifdef _WIN32
+    SwitchToThread();
+#else
+    sched_yield();
+#endif
+  }
 }
 
 /* spin until *a != v (want_ne) or *a <= 0 (!want_ne), for at most ms; 1 if the condition became true */

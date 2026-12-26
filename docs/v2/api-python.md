@@ -44,6 +44,8 @@ arc_at2.Model(model, *, components=None, heads=None, hindi=False, threads=4, loo
 | `word_times_corrected` (property) | | True when the package states its recogniser's delay, so that word times are corrected (1.8.3) |
 | `word_cover(words, first, last=None, *, audio_s=0.0)` | | `(from, to)` in seconds: the sound to mute so that words first to last are very likely hidden whole. `words`: all words of the recording, in order. No guarantee; `UnsupportedError` without measured margins (1.8.3) |
 | `set_names(names)` | | entries: `"Name"`, `(name, kind[, aliases])`, or `{"name", "kind", "group", "aliases"}`. `[]` clears the list. |
+| `set_names_search(on=True)` | | look for the list in all words, not only in tagged names; overrides what the package says (1.8.4) |
+| `set_listen(start=2.0, cont=3.0)` | | experimental, medicine lists, 1step Arc Mini: a second reading with the list in mind; `0, 0` = off (1.8.4) |
 | `set_lookahead(la)` | | |
 | `stream(**options)` | `Stream` | see below |
 | `info` | `ModelInfo` | dir, name, model_version, min_libarc, libarc_version, components, lookahead, hindi_int8, load, threads, n_heads, n_heads_on, backend, library |
@@ -75,7 +77,7 @@ triggered it.
 | class | fields |
 |---|---|
 | `Result` | `utterances`, `names`, `events`, `audio_s`, `wall_ms`; `.utterance` (the first), `.text` |
-| `Utterance` | `text`, `start`, `end`, `words`, `tags`, `intent` (`Label` or None), `act`, `heads` (`{name: Head}`), `hindi` |
+| `Utterance` | `text`, `start`, `end`, `words`, `tags`, `intent` (`Label` or None), `act`, `heads` (`{name: Head}`), `hindi`, `hindi_why` (why there is no Hindi although it is on: `"numbers_differ"`, `"too_many_numbers"`) |
 | `Word` | `text`, `start`, `end` (None for typed text), `tag`, `tag_begin` |
 | `Span` | `tag`, `word_begin`, `word_end`, `text` |
 | `Head` | `name`, `kind`, `labels`, `p` (numpy, shape (rows, labels)), `label`, `label_p`; `.top(k, row=0)` |

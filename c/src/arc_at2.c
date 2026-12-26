@@ -7,10 +7,17 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
+
 #include "arc_at2_hnum.h"
 #include "arc_at2_link.h"
+#include "arc_at2_listen.h"
+#include "arc_at2_search.h"
 #include "arc_at2_live.h"
 #include "arc_at2_tags.h"
+#include "arc_ctype.h"
 #include "arc_engine.h"
 #include "arc_text.h"
 #if defined(__has_include)
@@ -36,7 +43,8 @@ struct arc_at2 {
   arc_pool* pool;
   int threads;
   arc_at2_tags* tags;     /* NULL when the config leaves ARC_AT2_TAGS out */
-  arc_at2_linker* linker; /* NULL when the config leaves ARC_AT2_LINKER out */
+  arc_at2_linker* linker; /* NULL when the config leaves ARC_AT2_LINKER out, or the package has none */
+  char* linker_why;       /* why there is none, for arc_at2_set_names */
   arc_at2_list* list;
   void* asr;   /* arc_at2_asr*, opened at arc_at2_open (ARC_AT2_ASR) or on first use (default components) */
   int asr_tried;
@@ -63,6 +71,14 @@ struct arc_at2 {
   int asr_moon;
   arc_engine* moon;
   int moon_tried;
+  int search;                        /* arc_at2_set_names_search: 0 as the package says, 1 on, 2 off */
+  arc_at2_rule rule;                 /* the linker file's, or the built-in one */
+  float listen_start, listen_cont;   /* arc_at2_set_listen: 0 = off */
+  char** listen;                     /* the list's names and aliases, as given and in lower case */
+  int* listen_e;                     /* the entry each belongs to */
+  int n_listen;
+  arc_listen_link* heard;            /* the listening finds of the utterance being read out */
+  int n_heard;
 };
 
 /* ------------------------------------------------------------------ errors (arc_last_error / arc_last_error_code) */
@@ -241,6 +257,59 @@ static int asr_is_moon(const char* dir) {
   return k;
 }
 
+static void listen_apply(arc_at2* m) {
+  int on = m->listen_cont > 0 && m->n_listen > 0;
+  arc_set_bias(m->moon, on ? (const char* const*)m->listen : NULL, on ? m->n_listen : 0);
+  if (m->listen_cont > 0) arc_set_bias_strength(m->moon, m->listen_start, m->listen_cont);
+  arc_set_bias_whole(m->moon, on);
+}
+
+static void listen_free(arc_at2* m) {
+  for (int i = 0; i < m->n_listen; ++i) arc_free(m->listen[i]);
+  arc_free(m->listen);
+  arc_free(m->listen_e);
+  m->listen = NULL;
+  m->listen_e = NULL;
+  m->n_listen = 0;
+}
+
+static void listen_add(arc_at2* m, const char* x, int entry) {
+  if (!x || !x[0]) return;
+  m->listen_e[m->n_listen] = m->listen_e[m->n_listen + 1] = entry;
+  m->listen[m->n_listen++] = arc_strdup(x);
+  char* y = arc_strdup(x);
+  for (char* c = y; *c; ++c) *c = (char)arc_tolower((unsigned char)*c);
+  m->listen[m->n_listen++] = y;   /* build_bias drops doubles */
+}
+
+static void listen_list(arc_at2* m, const arc_name_entry* names, int n) {
+  listen_free(m);
+  int k = 0;
+  for (int i = 0; i < n; ++i) k += 1 + (names[i].n_aliases > 0 ? names[i].n_aliases : 0);
+  if (k) m->listen = arc_calloc(sizeof(char*) * (size_t)(2 * k)), m->listen_e = arc_calloc(sizeof(int) * (size_t)(2 * k));
+  for (int i = 0; i < n; ++i) {
+    listen_add(m, names[i].name, i);
+    for (int j = 0; j < names[i].n_aliases; ++j) listen_add(m, names[i].aliases[j], i);
+  }
+  if (m->moon && m->listen_cont > 0) listen_apply(m);
+}
+
+int arc_at2_set_names_search(arc_at2* m, int on) {
+  arc_clearerr();
+  if (!m) FAIL_INT(ARC_E_ARG, "arc_at2_set_names_search: NULL model");
+  m->search = on ? 1 : 2;
+  return 0;
+}
+
+int arc_at2_set_listen(arc_at2* m, float start, float cont) {
+  arc_clearerr();
+  if (!m || !(start >= 0) || !(cont >= 0)) FAIL_INT(ARC_E_ARG, "arc_at2_set_listen: NULL model or a strength < 0");
+  m->listen_start = start;
+  m->listen_cont = cont;
+  if (m->moon) listen_apply(m);
+  return 0;
+}
+
 static arc_engine* at2_moon(arc_at2* m) {
   if (m->moon) return m->moon;
   if (m->moon_tried) {
@@ -252,11 +321,12 @@ static arc_engine* at2_moon(arc_at2* m) {
   snprintf(p, sizeof p, "%s/asr", m->dir);
   m->moon = arc_create_ex(p, m->threads, ARC_TRANSCRIPT_ONLY, err, sizeof err);
   if (!m->moon) arc_seterr_code(ARC_E_MODEL, "ASR (%s): %s", p, err[0] ? err : arc_geterr());
+  if (m->moon) listen_apply(m);
   return m->moon;
 }
 
 /* the Moonshine ASR on pcm: words (times from the clip start), and the tag layer's 80 ms frames (*H, *T) */
-static arc_result* moon_words(arc_at2* m, const float* pcm, size_t n, int beams, int one_utt, float** H, int* T) {
+static arc_result* moon_words(arc_at2* m, const float* pcm, size_t n, int beams, int one_utt, int listen, float** H, int* T) {
   arc_engine* e = at2_moon(m);
   if (!e) return NULL;
   arc_options to;
@@ -265,6 +335,7 @@ static arc_result* moon_words(arc_at2* m, const float* pcm, size_t n, int beams,
   to.words = 1;
   to.beams = beams;
   to.one_utterance = one_utt;
+  to.bias_names = listen;
   arc_result* t = arc_transcribe(e, pcm, n, &to);
   if (!t) {
     arc_seterr_code(ARC_E_RUNTIME, "Moonshine ASR: %s", arc_last_error());
@@ -294,6 +365,29 @@ static arc_ext_word* moon_ext(const arc_result* t, float off, int* nw) {
     }
   *nw = k;
   return ew;
+}
+
+#define LISTEN_SIM .65   /* chosen on half of the speakers of the confirmation set */
+#define LISTEN_LEAD .05f   /* a second entry this close: unsure */
+/* listening: read the finished pcm a second time with the list, and keep the listed names it holds as links to the plain
+ * words ew (m->heard, for the read-out that follows). The transcript itself stays as it is. */
+static void moon_listen(arc_at2* m, const float* pcm, size_t n, const arc_ext_word* ew, int nw, int beams, int one_utt) {
+  if (!(m->listen_cont > 0) || !m->n_listen || !nw) return;
+  arc_result* u = moon_words(m, pcm, n, beams, one_utt, 1, NULL, NULL);
+  if (!u) {
+    arc_clearerr();
+    return;
+  }
+  int nh = 0;
+  arc_ext_word* eh = moon_ext(u, 0, &nh);
+  m->n_heard = arc_at2_listen_links(ew, nw, eh, nh, m->listen, m->listen_e, m->n_listen, LISTEN_SIM, &m->heard);
+  arc_free(eh);
+  arc_result_free(u);
+}
+static void heard_clear(arc_at2* m) {
+  arc_free(m->heard);
+  m->heard = NULL;
+  m->n_heard = 0;
 }
 
 int arc_at2_set_hindi(arc_at2* m, int on, const arc_at2_hindi_config* c, char* err, size_t err_len) {
@@ -450,6 +544,23 @@ void arc_at2_config_default(arc_at2_config* c) {
 static arc_at2_asr* at2_asr(arc_at2* m);
 #endif
 
+/* the names linker's file: linker_q4 (a small name table; libraries before 1.8.4 cannot read it and, by its own name, do not
+ * try) before linker; NULL: neither is there */
+static const char* linker_file(const char* dir, const arc_at2_config* c) {
+  static const char* N[] = {"linker_q4.safetensors", "linker.safetensors"};
+  char p[1200];
+  for (int k = 0; k < 2; ++k) {
+    if (dir) {
+      snprintf(p, sizeof p, "%s/tags/%s", dir, N[k]);
+      if (file_exists(p)) return N[k];
+    }
+    snprintf(p, sizeof p, "tags/%s", N[k]);
+    for (int i = 0; i < c->n_blobs; ++i)
+      if (c->blobs[i].path && !strcmp(c->blobs[i].path, p)) return N[k];
+  }
+  return NULL;
+}
+
 static arc_at2* open_impl(const char* dir, const arc_at2_config* c) {
   int comp = c->components;
   if (comp & ~(ARC_AT2_ASR | ARC_AT2_TAGS | ARC_AT2_LINKER | ARC_AT2_HINDI))
@@ -489,13 +600,20 @@ static arc_at2* open_impl(const char* dir, const arc_at2_config* c) {
   if (read_manifest(m, dir)) goto fail;
   m->asr_moon = asr_is_moon(dir);
   if (!comp) {   /* the default components: a model that ships no names linker (1step Arc Mini) loads without it */
-    int has = 0;
-    if (dir) {
-      snprintf(p, sizeof p, "%s/tags/linker.safetensors", dir);
-      has = file_exists(p);
+    int has = linker_file(dir, c) != NULL;
+    if (!has) {
+      eff &= ~ARC_AT2_LINKER;
+      int there = 0;
+#ifndef _WIN32
+      struct stat st;   /* a link to nowhere, or no permission */
+      for (int k = 0; dir && k < 2; ++k) {
+        snprintf(p, sizeof p, "%s/tags/%s", dir, k ? "linker.safetensors" : "linker_q4.safetensors");
+        there |= !lstat(p, &st);
+      }
+#endif
+      m->linker_why = arc_strdup(there ? "the names linker file (tags/linker*.safetensors) is there but cannot be opened: check its permissions or its link"
+                                       : "this package has no names linker (tags/linker_q4.safetensors): it is an optional download");
     }
-    for (int i = 0; i < c->n_blobs && !has; ++i) has = c->blobs[i].path && !strcmp(c->blobs[i].path, "tags/linker.safetensors");
-    if (!has) eff &= ~ARC_AT2_LINKER;
   }
   m->pool = arc_pool_create(m->threads);
   if (eff & ARC_AT2_TAGS) {
@@ -507,9 +625,17 @@ static arc_at2* open_impl(const char* dir, const arc_at2_config* c) {
   }
   if (eff & ARC_AT2_LINKER) {
     snprintf(p, sizeof p, "%s/tags", dir ? dir : "");
-    if (!(m->linker = arc_at2_linker_load(p))) {
+    if ((m->linker = arc_at2_linker_load(p, linker_file(dir, c)))) {
+      m->rule = arc_at2_rule_read(arc_at2_linker_meta(m->linker, "names_rule"), arc_at2_linker_meta(m->linker, "names_search"));
+    } else if (comp) {   /* asked for by name */
       tag_err(ARC_E_MODEL);
       goto fail;
+    } else {             /* an extra: the model works without it, as if the file were absent */
+      char why[1400];
+      snprintf(why, sizeof why, "the names linker could not be read: %s; download the file again", arc_geterr());
+      m->linker_why = arc_strdup(why);
+      eff &= ~ARC_AT2_LINKER;
+      arc_clearerr();
     }
   }
   /* heads: what is reported (the config's list) and what is computed (that plus what the linker / Hindi read) */
@@ -623,9 +749,11 @@ void arc_at2_destroy(arc_at2* m) {
   arc_at2_asr_destroy((arc_at2_asr*)m->asr);
 #endif
   arc_destroy(m->moon);
+  listen_free(m);
   arc_at2_hindi_free(m->hindi);
   arc_at2_list_free(m->list);
   arc_at2_linker_free(m->linker);
+  arc_free(m->linker_why);
   arc_at2_tags_free(m->tags);
   arc_pool_destroy(m->pool);
   arc_free(m->out_on);
@@ -688,6 +816,11 @@ int arc_at2_set_names(arc_at2* m, const arc_name_entry* names, int n) {
   if (n < 0 || (n > 0 && !names)) FAIL_INT(ARC_E_ARG, "arc_at2_set_names: names NULL or n %d < 0", n);
   for (int i = 0; i < n; ++i)
     if (!names[i].name || !names[i].name[0]) FAIL_INT(ARC_E_ARG, "arc_at2_set_names: entry %d has no name", i);
+  if (n > 0 && !m->linker && m->asr_moon && m->listen_cont > 0) {   /* listening only */
+    listen_list(m, names, n);
+    return 0;
+  }
+  if (n > 0 && !m->linker && m->linker_why) FAIL_INT(ARC_E_STATE, "arc_at2_set_names: %s", m->linker_why);
   if (n > 0 && !m->linker) FAIL_INT(ARC_E_STATE, "arc_at2_set_names: the names linker is not loaded (ARC_AT2_LINKER in arc_at2_config.components)");
   arc_at2_list* x = n > 0 ? arc_at2_list_new(m->linker, m->pool, names, n) : NULL;
   if (n > 0 && !x) {
@@ -696,6 +829,7 @@ int arc_at2_set_names(arc_at2* m, const arc_name_entry* names, int n) {
   }
   arc_at2_list_free(m->list);
   m->list = x;
+  if (m->asr_moon) listen_list(m, names, n);
   return 0;
 }
 
@@ -735,10 +869,64 @@ typedef struct {
   float start, end;   /* < 0: no times */
 } wtime;
 
-/* The Hindi of one final: the trunk rows and pieces as they are, or (num_placeholders) with the spoken numbers the num
- * head marks rewritten to markers, the trunk run again on those words, a constrained decode and the numbers restored */
+/* One Hindi decode of words with their numbers (sp, at most ARC_AT2_NUM_MARKERS) as markers: the trunk again on the marked
+ * words (nothing marked: the rows there are), a decode that must emit every marker once. In the text, marker k is the two
+ * bytes 1, 'A' + k. to NULL: from the words alone. */
+static char* hindi_once(arc_at2* m, const float* H, int T, const char* const* words, int nw, const arc_at2_numspan* sp, int nsp,
+                        const arc_at2_tag_out* to, const int* pc, const int* pw, int L, int beam) {
+  static const char* const HOLD[ARC_AT2_NUM_MARKERS] = {"\1A", "\1B", "\1C", "\1D"};
+  const arc_at2_tag_out* t2 = to;
+  arc_at2_tag_out to2;
+  int *pc2 = NULL, *pw2 = NULL, n2 = 0, nk = 0;
+  if (!to || nsp) {
+    char** w2 = arc_at2_number_mark(words, nw, sp, nsp, &n2);
+    L = arc_at2_tags_pieces(m->tags, (const char* const*)w2, n2, &pc2, &pw2, &nk);
+    arc_at2_words_free(w2, n2);
+    if (arc_at2_tags_run(m->tags, m->pool, H, T, T, pc2, pw2, L, 0, &to2)) {
+      arc_free(pc2);
+      arc_free(pw2);
+      return NULL;
+    }
+    t2 = &to2;
+    pc = pc2;
+    pw = pw2;
+  }
+  int need[16] = {0}, cap = 400;
+  for (int k = 0; k < nsp; ++k) need[k] = 1;
+  arc_at2_hindi_input in = {.cls = t2->trunk, .words = t2->W ? t2->trunk + (size_t)(1 + t2->T) * t2->D : NULL,
+                            .n_words = t2->W, .pieces = pc, .piece_word = pw, .n_pieces = L,
+                            .audio = t2->T ? t2->trunk + t2->D : NULL, .n_audio = t2->T, .need = need};
+  int* ids = arc_malloc(sizeof(int) * (size_t)cap);
+  int n = ids ? arc_at2_hindi_translate_ids(m->hindi, &in, beam, ids, cap) : -1;
+  char* s = n >= 0 ? arc_at2_hindi_restore(m->hindi, ids, n < cap ? n : cap, HOLD, nsp) : NULL;
+  arc_free(ids);
+  if (t2 == &to2) arc_at2_tag_out_free(&to2);
+  arc_free(pc2);
+  arc_free(pw2);
+  return s;
+}
+
+/* where to end a part that starts at word a and may hold the spans before k1 only: after a sentence, else after a comma,
+ * else before "and" / "but" / "then" / "or"; -1: nowhere */
+static int hindi_cut(const char* const* w, int a, const arc_at2_numspan* sp, int k0, int k1) {
+  int best = -1, rank = 0;
+  for (int c = a + 1; c <= sp[k1].i0; ++c) {
+    int inside = 0;
+    for (int k = k0; k < k1; ++k) inside |= c > sp[k].i0 && c < sp[k].i1;
+    if (inside) continue;
+    const char *x = w[c - 1], *y = w[c];
+    char e = x[0] ? x[strlen(x) - 1] : 0;
+    int r = e && strchr(".?!", e) ? 3 : e && strchr(",;:", e) ? 2 : !strcmp(y, "and") || !strcmp(y, "but") || !strcmp(y, "then") || !strcmp(y, "or") ? 1 : 0;
+    if (r && r >= rank) best = c, rank = r;
+  }
+  return best;
+}
+
+/* The Hindi of one final. num_placeholders: every number of the English is a marker while it is translated and comes back
+ * digit for digit; more numbers than markers: in parts; a Hindi whose numbers are not those of the English is made once more
+ * with the small numbers marked too, and else held back (hb->hindi_why). Without any number: the rows as they are. */
 static char* hindi_final(arc_at2* m, const float* H, int T, const char** words, int nw, const arc_at2_tag_out* to,
-                         const arc_at2_decoded* d, const int* pc, const int* pw, int L, int beam) {
+                         const arc_at2_decoded* d, const int* pc, const int* pw, int L, int beam, arc_arena* A, arc_utt_heads_b* hb) {
   arc_at2_tags* tg = m->tags;
   if (!m->hindi_num) {
     arc_at2_hindi_input in = {.cls = to->trunk, .words = to->W ? to->trunk + (size_t)(1 + to->T) * to->D : NULL,
@@ -746,7 +934,8 @@ static char* hindi_final(arc_at2* m, const float* H, int T, const char** words, 
                               .audio = to->T ? to->trunk + to->D : NULL, .n_audio = to->T};
     return arc_at2_hindi_translate(m->hindi, &in, beam);
   }
-  /* the num head's label per word ("" = none) gates the number runs */
+  if (!arc_at2_number_words(words, nw)) return hindi_once(m, H, T, words, nw, NULL, 0, to, pc, pw, L, beam);
+  /* the num head's label per word ("" = none): which numbers are clock times */
   int hn = arc_at2_tags_head_index(tg, "num");
   const char** gate = arc_calloc(sizeof(char*) * (size_t)(to->W + 1));
   for (int w = 0; w < to->W; ++w) {
@@ -760,47 +949,76 @@ static char* hindi_final(arc_at2* m, const float* H, int T, const char** words, 
       if (c > 0) gate[w] = hd->labels[c];
     }
   }
-  char** w2 = NULL;
-  char* rst[ARC_AT2_NUM_MARKERS] = {0};
-  int n2 = 0;
-  int nm = arc_at2_num_rewrite(words, nw, gate, to->W, &w2, &n2, rst);
-  arc_free(gate);
-  int same = n2 == nw;
-  for (int i = 0; same && i < nw; ++i) same = !strcmp(w2[i], words[i]);
-  const arc_at2_tag_out* t2 = to;
-  arc_at2_tag_out to2;
-  int *pc2 = NULL, *pw2 = NULL, L2 = L, nk = 0, have2 = 0;
-  const int *P = pc, *PW = pw;
-  if (!same) {   /* the trunk again on the rewritten words (same audio) */
-    L2 = arc_at2_tags_pieces(tg, (const char* const*)w2, n2, &pc2, &pw2, &nk);
-    if (arc_at2_tags_run(tg, m->pool, H, T, T, pc2, pw2, L2, 0, &to2)) {
-      arc_at2_words_free(w2, n2);
-      for (int k = 0; k < nm; ++k) arc_free(rst[k]);
-      arc_free(pc2);
-      arc_free(pw2);
-      return NULL;
+  char* out = NULL;
+  for (int all = 0, err = 0; all < 2 && !out && !err; ++all) {
+    arc_at2_numspan* sp = arc_calloc(sizeof *sp * (size_t)(nw + 1));
+    int ns = arc_at2_number_spans(words, nw, gate, to->W, all, sp, nw), ok = ns >= 0, na = 0, open = -1;
+    if (ns < 0) ns = 0;
+    int* at = arc_arena_alloc(A, sizeof(int) * (size_t)(2 * ns + 2));
+    size_t cap = 1, l = 0;
+    out = arc_calloc(1);
+    for (int a = 0, k = 0; ok && a < nw;) {
+      int k1 = ns - k > ARC_AT2_NUM_MARKERS ? k + ARC_AT2_NUM_MARKERS : ns, b = nw;
+      if (k1 < ns && (b = hindi_cut(words, a, sp, k, k1)) < 0) {
+        ok = 0;
+        hb->hindi_why = "too_many_numbers";
+        break;
+      }
+      while (k1 > k && sp[k1 - 1].i0 >= b) k1--;
+      int whole = a == 0 && b == nw;
+      arc_at2_numspan q[ARC_AT2_NUM_MARKERS];
+      size_t more = 2;
+      for (int i = k; i < k1; ++i) q[i - k] = sp[i], q[i - k].i0 -= a, q[i - k].i1 -= a, more += strlen(sp[i].text);
+      char* s = hindi_once(m, whole ? H : NULL, whole ? T : 0, words + a, b - a, q, k1 - k, whole ? to : NULL, pc, pw, L, beam);
+      if (!s) {
+        ok = 0, err = 1;
+        break;
+      }
+      if (!arc_at2_number_check(s, words + a, b - a, q, k1 - k)) {
+        ok = 0;
+        hb->hindi_why = "numbers_differ";
+        arc_free(s);
+        break;
+      }
+      char* grown = arc_malloc(cap += strlen(s) + more);
+      memcpy(grown, out, l + 1);
+      arc_free(out);
+      out = grown;
+      if (l) out[l++] = ' ';
+      for (const char* p = s; *p; ++p) {
+        if (*p != 1) {
+          out[l++] = *p;
+          continue;
+        }
+        int i = k + *++p - 'A';
+        size_t t = strlen(sp[i].text);
+        if (i == ns - 1) open = (int)l;
+        at[na++] = (int)l;
+        memcpy(out + l, sp[i].text, t);
+        at[na++] = (int)(l += t);
+      }
+      out[l] = 0;
+      arc_free(s);
+      a = b;
+      k = k1;
     }
-    have2 = 1;
-    t2 = &to2;
-    P = pc2;
-    PW = pw2;
+    if (ok) {
+      hb->hindi_why = NULL;
+      hb->hindi_num = at;
+      hb->n_hindi_num = na / 2;
+      if (arc_at2_number_open(words, nw)) {   /* the last number, when only "and" or "point" follow it; else unknown: from the start */
+        int e = ns ? sp[ns - 1].i1 : 0;
+        hb->hindi_open = ns && open >= 0 && !arc_at2_number_words(words + e, nw - e) && arc_at2_number_open(words, e) ? open + 1 : 1;
+      }
+    } else {
+      arc_free(out);
+      out = NULL;
+    }
+    for (int i = 0; i < ns; ++i) arc_free(sp[i].text);
+    arc_free(sp);
   }
-  int need[16] = {0};
-  for (int k = 0; k < nm; ++k) need[k] = 1;
-  arc_at2_hindi_input in = {.cls = t2->trunk, .words = t2->W ? t2->trunk + (size_t)(1 + t2->T) * t2->D : NULL,
-                            .n_words = t2->W, .pieces = P, .piece_word = PW, .n_pieces = L2,
-                            .audio = t2->T ? t2->trunk + t2->D : NULL, .n_audio = t2->T, .need = need};
-  int cap = 400;
-  int* ids = arc_malloc(sizeof(int) * (size_t)cap);
-  int n = ids ? arc_at2_hindi_translate_ids(m->hindi, &in, beam, ids, cap) : -1;
-  char* s = n >= 0 ? arc_at2_hindi_restore(m->hindi, ids, n < cap ? n : cap, (const char* const*)rst, nm) : NULL;
-  arc_free(ids);
-  if (have2) arc_at2_tag_out_free(&to2);
-  arc_free(pc2);
-  arc_free(pw2);
-  arc_at2_words_free(w2, n2);
-  for (int k = 0; k < nm; ++k) arc_free(rst[k]);
-  return s;
+  arc_free(gate);
+  return out;
 }
 
 /* the live display policy over one read-out of an open utterance (arc_at2_stream TAGS / LIVE records) */
@@ -989,6 +1207,181 @@ int arc_at2_set_sound_only(arc_at2* m, const char* const* heads, int n) {
   return 0;
 }
 
+/* names with arc_at2_set_names_search: every run of words that sounds like a list entry, tagged or not, by the strict rule;
+ * then the tagged names that got no entry, as not_in_list. heard is always the words as transcribed. */
+static void names_search(arc_at2* m, arc_result_build* R, const arc_at2_decoded* d, int he, const char* const* words, const wtime* ws, const float* st, int W) {
+  arc_arena* A = R->arena;
+  const arc_at2_head* hd = arc_at2_tags_head(m->tags, he);
+  arc_at2_offer* of;
+  int no = arc_at2_list_offers(m->list, words, W, &of), S = 0, cap = no + d->n_spans + 1;
+  arc_at2_find* sp = arc_calloc(sizeof *sp * (size_t)cap);
+  const arc_at2_span** tag = arc_calloc(sizeof(void*) * (size_t)cap);
+  for (int i = 0; i < no; ++i) sp[S++] = (arc_at2_find){of[i].a, of[i].b, 0, of[i].sim, ARC_AT2_ABSTAIN, -1, 0, 0};
+  for (int i = 0; i < d->n_spans; ++i) {
+    const arc_at2_span* s = &d->spans[i];
+    if (s->head != he || s->w1 - s->w0 > 8 || !type_kind(hd->labels[s->label])) continue;
+    int j = 0;
+    while (j < no && (sp[j].a != s->w0 || sp[j].b != s->w1)) ++j;
+    if (j == no) j = S++, sp[j] = (arc_at2_find){s->w0, s->w1, 0, -1, ARC_AT2_ABSTAIN, -1, 0, 0};
+    sp[j].tagged = 1;
+    tag[j] = s;
+  }
+  arc_free(of);
+  if (S) {
+    int(*w2)[2] = arc_malloc(sizeof(int[2]) * (size_t)S);
+    const char** heard = arc_malloc(sizeof(char*) * (size_t)S);
+    for (int i = 0; i < S; ++i) {
+      w2[i][0] = sp[i].a, w2[i][1] = sp[i].b;
+      size_t len = 1;
+      for (int w = sp[i].a; w < sp[i].b; ++w) len += strlen(words[w]) + 1;
+      char* h = arc_arena_alloc(A, len);
+      h[0] = 0;
+      for (int w = sp[i].a; w < sp[i].b; ++w) {
+        if (w > sp[i].a) strcat(h, " ");
+        strcat(h, words[w]);
+      }
+      heard[i] = h;
+    }
+    arc_at2_link_res* res = arc_calloc(sizeof *res * (size_t)S);
+    arc_at2_find* f = arc_malloc(sizeof *f * (size_t)(2 * S));
+    arc_at2_link_spans(m->linker, m->pool, m->list, st, W, (const int(*)[2])w2, S, heard, res);
+    if (arc_at2_list_size(m->list) > m->rule.whole_n)
+      for (int i = 0; i < S; ++i)
+        if (res[i].n_cand) sp[i].whole = arc_at2_list_whole(m->list, res[i].cand[0], heard[i]);
+    int n = arc_at2_search_decide(&m->rule, sp, res, S, arc_at2_list_size(m->list), f), kept = n;
+    for (int i = 0; i < S; ++i) {   /* tagged names without an entry stay visible */
+      int over = !sp[i].tagged;
+      for (int j = 0; j < kept; ++j) over |= f[j].a < sp[i].b && f[j].b > sp[i].a;
+      if (over) continue;
+      f[n] = sp[i];
+      f[n].state = ARC_AT2_NOT_IN_LIST;
+      f[n].entry = -1;
+      f[n++].p = res[i].p_not_in_list;
+    }
+    for (int i = 1; i < n; ++i)   /* word order */
+      for (int j = i; j > 0 && f[j].a < f[j - 1].a; --j) {
+        arc_at2_find t = f[j];
+        f[j] = f[j - 1];
+        f[j - 1] = t;
+      }
+    arc_name* nm = arc_arena_alloc(A, sizeof(arc_name) * (size_t)(n + 1));
+    memset(nm, 0, sizeof(arc_name) * (size_t)(n + 1));
+    for (int i = 0; i < n; ++i) {
+      arc_name* x = &nm[i];
+      int k = 0;
+      while (sp[k].a != f[i].a || sp[k].b != f[i].b) ++k;
+      const char* best = res[k].n_cand ? arc_arena_strdup(A, arc_at2_list_name(m->list, res[k].cand[0])) : NULL;
+      x->start = ws[f[i].a].start;
+      x->end = ws[f[i].b - 1].end;
+      x->tag = tag[k] ? arc_arena_strdup(A, hd->labels[tag[k]->label]) : "LIST_TERM";
+      x->heard = heard[k];
+      x->kb_index = f[i].state == ARC_AT2_LINKED ? f[i].entry : -1;
+      x->entity = x->kb_index >= 0 ? best : NULL;
+      x->state = arc_at2_state_name(f[i].state);
+      x->p = f[i].p;
+      x->model_entity = best;
+      x->model_p = res[k].n_cand ? res[k].cand_p[0] : -1.0f;
+      x->src = sp[k].sim >= 0 ? "list" : "model";
+      x->snap_score = -1.0f;
+      x->span_p = tag[k] ? tag[k]->p : -1.0f;
+      x->show = 1;
+      x->n_words = f[i].b - f[i].a;
+      arc_word* aw = arc_arena_alloc(A, sizeof(arc_word) * (size_t)(x->n_words + 1));
+      memset(aw, 0, sizeof(arc_word) * (size_t)(x->n_words + 1));
+      for (int w = 0; w < x->n_words; ++w) {
+        aw[w].text = arc_arena_strdup(A, words[f[i].a + w]);
+        aw[w].start = ws[f[i].a + w].start;
+        aw[w].end = ws[f[i].a + w].end;
+        aw[w].tag = x->tag;
+        aw[w].tag_begin = w == 0;
+        aw[w].conf = -1.0f;
+      }
+      x->words = aw;
+      x->candidate = f[i].state == ARC_AT2_ABSTAIN ? best : NULL;   /* unsure: what it may be */
+      x->candidate_kb_index = f[i].state == ARC_AT2_ABSTAIN ? f[i].entry : -1;
+      x->candidate_p = f[i].state == ARC_AT2_ABSTAIN ? f[i].p : -1.0f;
+    }
+    R->names = nm;
+    R->n_names = n;
+    arc_free(res);
+    arc_free(f);
+    arc_free(w2);
+    arc_free(heard);
+  }
+  arc_free(sp);
+  arc_free(tag);
+}
+
+/* the listening finds beside the names already there: a linked name stays, an unlinked one on the same words gives way */
+static void names_heard(arc_at2* m, arc_result_build* R, const char* const* words, const wtime* ws, int nw) {
+  arc_arena* A = R->arena;
+  arc_name* nm = arc_arena_alloc(A, sizeof(arc_name) * (size_t)(R->n_names + m->n_heard + 1));
+  int n = 0;
+  unsigned char* used = arc_calloc((size_t)m->n_heard + 1);
+  float eps = 1e-4f;
+  for (int i = 0; i < m->n_heard; ++i) {
+    const arc_listen_link* h = &m->heard[i];
+    if (h->b > nw) used[i] = 1;
+    for (int j = 0; j < R->n_names && !used[i]; ++j) {
+      const arc_name* x = &R->names[j];
+      used[i] = x->kb_index >= 0 && x->start < ws[h->b - 1].end - eps && x->end > ws[h->a].start + eps;
+    }
+  }
+  for (int j = 0; j < R->n_names; ++j) {
+    const arc_name* x = &R->names[j];
+    int gone = 0;
+    for (int i = 0; i < m->n_heard; ++i)
+      if (!used[i]) gone |= x->start < ws[m->heard[i].b - 1].end - eps && x->end > ws[m->heard[i].a].start + eps;
+    if (!gone) nm[n++] = *x;
+  }
+  for (int i = 0; i < m->n_heard; ++i) {
+    if (used[i]) continue;
+    const arc_listen_link* h = &m->heard[i];
+    int e = m->listen_e[h->name], first = 0, sure = h->sim - h->second > LISTEN_LEAD;
+    while (m->listen_e[first] != e) ++first;   /* the entry's name as given comes first */
+    arc_name* x = &nm[n++];
+    memset(x, 0, sizeof *x);
+    size_t len = 1;
+    for (int w = h->a; w < h->b; ++w) len += strlen(words[w]) + 1;
+    char* t = arc_arena_alloc(A, len);
+    t[0] = 0;
+    arc_word* aw = arc_arena_alloc(A, sizeof(arc_word) * (size_t)(h->b - h->a + 1));
+    memset(aw, 0, sizeof(arc_word) * (size_t)(h->b - h->a + 1));
+    for (int w = h->a; w < h->b; ++w) {
+      if (w > h->a) strcat(t, " ");
+      strcat(t, words[w]);
+      aw[w - h->a] = (arc_word){.text = arc_arena_strdup(A, words[w]), .start = ws[w].start, .end = ws[w].end, .tag = "LIST_TERM", .tag_begin = w == h->a, .conf = -1.0f};
+    }
+    x->start = ws[h->a].start;
+    x->end = ws[h->b - 1].end;
+    x->tag = "LIST_TERM";
+    x->heard = t;
+    x->model_entity = arc_arena_strdup(A, m->listen[first]);
+    x->entity = sure ? x->model_entity : NULL;
+    x->kb_index = sure ? e : -1;
+    x->state = arc_at2_state_name(sure ? ARC_AT2_LINKED : ARC_AT2_ABSTAIN);
+    x->p = h->sim;
+    x->model_p = -1.0f;
+    x->src = "listen";
+    x->snap_score = x->span_p = -1.0f;
+    x->show = 1;
+    x->n_words = h->b - h->a;
+    x->words = aw;
+    x->candidate = sure ? NULL : x->model_entity;
+    x->candidate_kb_index = sure ? -1 : e;
+    x->candidate_p = sure ? -1.0f : h->sim;
+  }
+  for (int i = 1; i < n; ++i)
+    for (int j = i; j > 0 && nm[j].start < nm[j - 1].start; --j) {
+      arc_name t = nm[j];
+      nm[j] = nm[j - 1];
+      nm[j - 1] = t;
+    }
+  arc_free(used);
+  R->names = nm;
+  R->n_names = n;
+}
+
 /* E: the encoder's early layers for models that read them (arc_at2_tags_run_early), or NULL */
 static arc_result* run_ex(arc_at2* m, const float* H, const float* E, int T, const wtime* ws, int nw, const char* text, float t0, float t1,
                           const arc_options* o, int hindi_beam, live_ctx* lc) {
@@ -1120,7 +1513,7 @@ static arc_result* run_ex(arc_at2* m, const float* H, const float* E, int T, con
   }
   /* Hindi (arc_at2_set_hindi): the trunk's CLS / audio / word rows and the per-word pieces */
   if (m->hindi && hindi_beam >= 0 && to.trunk && (to.W > 0 || to.T > 0))
-    u->hindi = hindi_final(m, H, T, words, nw, &to, &d, pc, pw, L, hindi_beam);
+    u->hindi = hindi_final(m, H, T, words, nw, &to, &d, pc, pw, L, hindi_beam, A, &R->heads[0]);
   /* frame events (not "<none>") */
   if (want_events)
     for (int i = 0; i < d.n_spans; ++i) {
@@ -1131,7 +1524,9 @@ static arc_result* run_ex(arc_at2* m, const float* H, const float* E, int T, con
     }
   /* names: linkable entity spans (<= 8 words) against the list */
   int he = arc_at2_tags_head_index(tg, "ent");
-  if (want_names && m->list && he >= 0 && to.W) {
+  if (want_names && m->list && he >= 0 && to.W && (m->search ? m->search == 1 : m->rule.on)) {
+    names_search(m, R, &d, he, words, ws, to.trunk + (size_t)(1 + to.T) * to.D, to.W);
+  } else if (want_names && m->list && he >= 0 && to.W) {
     int S = 0;
     int(*sp)[2] = arc_malloc(sizeof(int[2]) * (size_t)(d.n_spans + 1));
     const char** heard = arc_malloc(sizeof(char*) * (size_t)(d.n_spans + 1));
@@ -1206,6 +1601,7 @@ static arc_result* run_ex(arc_at2* m, const float* H, const float* E, int T, con
     arc_free(heard);
     arc_free(src);
   }
+  if (want_names && m->n_heard) names_heard(m, R, words, ws, nw);
   arc_at2_decoded_free(&d);
   arc_at2_tag_out_free(&to);
   arc_free(words);
@@ -1270,9 +1666,10 @@ arc_result* arc_at2_transcribe(arc_at2* m, const float* pcm, size_t n, const arc
   if (m->asr_moon) {   /* 1step Arc Mini: Moonshine transcript (Arc's segmentation, beams from o), tags on the whole clip */
     float* H = NULL;
     int T = 0, nw = 0;
-    arc_result* t = moon_words(m, pcm, n, o ? o->beams : 0, o ? o->one_utterance : 0, m->tags ? &H : NULL, &T);
+    arc_result* t = moon_words(m, pcm, n, o ? o->beams : 0, o ? o->one_utterance : 0, 0, m->tags ? &H : NULL, &T);
     if (!t) return NULL;
     arc_ext_word* ew = moon_ext(t, 0.0f, &nw);
+    if (!o || o->names || !o->trunk) moon_listen(m, pcm, n, ew, nw, o ? o->beams : 0, o ? o->one_utterance : 0);
     arc_result* r;
     if (m->tags) r = arc_at2_tag_words(m, H, T, ew, nw, o);
     else {
@@ -1289,6 +1686,7 @@ arc_result* arc_at2_transcribe(arc_at2* m, const float* pcm, size_t n, const arc
       arc_free(text);
       arc_free(ws);
     }
+    heard_clear(m);
     if (r) ((arc_result*)r)->audio_s = (float)n / 16000.0f;
     arc_free(ew);
     arc_free_floats(H);
@@ -1476,14 +1874,26 @@ static char* join_strs(char** v, int n) {
   return t;
 }
 
-/* one more live re-translation (hi; NULL: none). LA-2: commit the prefix two consecutive updates agree on, never retracting
- * what is committed. Returns the committed prefix (malloc'd). */
-static char* la_update(arc_at2_stream* s, const char* hi) {
+/* one more live re-translation (r's; none: NULL). LA-2: commit the prefix two consecutive updates agree on, never retracting
+ * what is committed; never a part of a number, nor one that is still being said. Returns the committed prefix (malloc'd). */
+static char* la_update(arc_at2_stream* s, const arc_result* r) {
+  const char* hi = r ? arc_utt_hindi(r, 0) : NULL;
+  const arc_utt_heads_b* hb = hi ? arc_result_heads(r) : NULL;
   char** cur = NULL;
   int nc = hi ? arc_split_words(hi, &cur) : 0;
   if (s->prev) {
     int k = 0;
     while (k < s->n_prev && k < nc && !strcmp(s->prev[k], cur[k])) k++;
+    if (hb && (hb->hindi_open || hb->n_hindi_num)) {
+      int end = 0, lim = hb->hindi_open ? hb->hindi_open - 1 : -1;   /* the end of the k words; the first byte not to commit */
+      for (int i = 0; i < k; ++i) end = (int)(strstr(hi + end, cur[i]) - hi) + (int)strlen(cur[i]);
+      for (int i = 0; i < hb->n_hindi_num; ++i)
+        if (end > hb->hindi_num[2 * i] && end < hb->hindi_num[2 * i + 1] && (lim < 0 || hb->hindi_num[2 * i] < lim)) lim = hb->hindi_num[2 * i];
+      for (int at = 0, i = 0; lim >= 0 && i < k; ++i) {
+        at = (int)(strstr(hi + at, cur[i]) - hi) + (int)strlen(cur[i]);
+        if (at > lim) k = i;
+      }
+    }
     int ok = 1;
     for (int i = 0; i < s->n_comm && ok; ++i) ok = i < nc && !strcmp(s->comm[i], cur[i]);
     if (k > s->n_comm && ok) {
@@ -1644,7 +2054,7 @@ static void live(arc_at2_stream* s, const uwords* u) {
   arc_result* r = tag_open(s, u, want_hi ? 1 : -1, 1);
   float ms = (float)(arc_time_ms() - t);
   const char* hi = want_hi && r ? arc_utt_hindi(r, 0) : NULL;
-  char* stable = want_hi ? la_update(s, hi) : NULL;
+  char* stable = want_hi ? la_update(s, r) : NULL;
   emit(s, ARC_AT2_OUT_LIVE, u, r, hi, stable, ms);
   if (s->tags_every_s >= 0) {   /* the same read-out serves as this push's TAGS update */
     tags_emit(s, u, r, ms);
@@ -1769,7 +2179,7 @@ static void moon_live_hindi(arc_at2_stream* s, const float* pcm, size_t n, const
   arc_free(ws);
   arc_free_floats(H);
   if (!r) return;
-  char* stable = la_update(s, arc_utt_hindi(r, 0));
+  char* stable = la_update(s, r);
   moon_emit(s, ARC_AT2_OUT_LIVE, ew, nw, text, r, stable, (float)(arc_time_ms() - t0));
   arc_free(stable);
   arc_result_free(r);
@@ -1785,7 +2195,7 @@ static void moon_utt(arc_at2_stream* s, long a, long b, int final) {
   const float* pcm = s->buf + (a - s->base);
   float* H = NULL;
   int T = 0, nw = 0;
-  arc_result* t = moon_words(s->m, pcm, (size_t)(b - a), final ? 0 : 1, 1, final && s->m->tags ? &H : NULL, &T);
+  arc_result* t = moon_words(s->m, pcm, (size_t)(b - a), final ? 0 : 1, 1, 0, final && s->m->tags ? &H : NULL, &T);
   if (!t) return;
   float off = (float)(a / 16000.0);
   arc_ext_word* ew = moon_ext(t, off, &nw);
@@ -1805,7 +2215,9 @@ static void moon_utt(arc_at2_stream* s, long a, long b, int final) {
       o.events = !s->c.no_events;
       o.trunk = 1;
       int hb = s->c.hindi != ARC_AT2_HINDI_OFF && s->m->hindi ? s->c.hindi_beam : -1;
+      if (o.names) moon_listen(s->m, pcm, (size_t)(b - a), ew, nw, 0, 1);
       r = run_ex(s->m, H, NULL, T, ws, nw, text, off, off + T * 0.08f, &o, hb, NULL);
+      heard_clear(s->m);
       arc_free(ws);
     }
     moon_emit(s, ARC_AT2_OUT_FINAL, ew, nw, text, r, NULL, (float)(arc_time_ms() - t0));

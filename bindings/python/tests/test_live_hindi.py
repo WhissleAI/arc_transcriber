@@ -57,3 +57,26 @@ def test_silence(model):
 def test_typed_text(model):
     r = model.tag_text("I will call you at five")
     assert any("\u0900" <= ch <= "\u097f" for ch in r.utterance.hindi)
+
+
+@pytest.mark.parametrize("en, digits", [
+    ("My number is five five five, zero one five, two six zero one.", "555, 015, 2601"),
+    ("Please call 555-015-2601 and ask for the front desk.", "555-015-2601"),
+    ("My phone number is double five five zero one five two six zero one.", "5550152601"),
+    ("The last digits are ninety one oh five.", "91 05"),
+    ("My card number is forty two seventeen eighty eight oh three.", "42 17 88 03"),
+    ("Card number twelve oh six, eighty eight oh three.", "12 06, 88 03"),
+    ("Your ticket number is 0047439 thank you.", "0047439"),
+    ("I paid $1,250.50 for the repair.", "$1,250.50"),
+])
+def test_numbers_digit_for_digit(model, en, digits):
+    u = model.tag_text(en).utterance
+    assert digits in u.hindi and u.hindi_why is None
+    assert sum(c.isdigit() for c in u.hindi) == sum(c.isdigit() for c in digits)
+
+
+def test_more_numbers_than_markers(model):
+    u = model.tag_text("The codes are 1201, 1302 and 1403. The others are 1504, 1605 and 1706.").utterance
+    assert [d for d in ("1201", "1302", "1403", "1504", "1605", "1706") if d in u.hindi] == ["1201", "1302", "1403", "1504", "1605", "1706"]
+    u = model.tag_text("codes 1201 for 1302 for 1403 for 1504 for 1605 for 1706 today").utterance
+    assert u.hindi is None and u.hindi_why == "too_many_numbers"

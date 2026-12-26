@@ -30,7 +30,7 @@ extern "C" {
  * counts); new functions alone do not change it. A binding generated from this header should compare it with
  * arc_abi_version() of the library it loads. ARC_VERSION is for people (logs). */
 #define ARC_ABI_VERSION 2
-#define ARC_VERSION "1.8.3"
+#define ARC_VERSION "1.8.4"
 int arc_abi_version(void);
 const char* arc_version(void);
 
@@ -209,6 +209,9 @@ int arc_set_bias(arc_engine* e, const char* const* phrases, int n);
  * 1.5 for the next token of a phrase in progress, on log-softmaxed scores). A short list picked for this utterance
  * (live context) can take a stronger pull than a long standing one. Kept until changed; applies to later decodes. */
 int arc_set_bias_strength(arc_engine* e, float start_bonus, float cont_bonus);
+/* 1: a listed phrase that is begun but not finished gives its bonus back, so that only whole phrases gain (no half names).
+ * 0 (default): as before. Applies to later decodes. */
+int arc_set_bias_whole(arc_engine* e, int on);
 
 /* Shallow fusion with a token n-gram LM over the decoder's own ids (an "ARCLM1" file; format: docs/LIBARC.md#n-gram-lm).
  * A relative re-ranker: among the candidates the audio already finds plausible, each text piece is charged
@@ -665,6 +668,23 @@ arc_at2* arc_at2_create(const char* dir, int threads, char* err, size_t err_len)
 void arc_at2_destroy(arc_at2* m);
 /* The names list for linking (arc_name records), encoded once; n = 0 clears it. 0 / -1. */
 int arc_at2_set_names(arc_at2* m, const arc_name_entry* names, int n);
+/* 1: look for the list in all the words, not only in words already tagged as names: every run of 1 to 5 words that sounds
+ * like an entry (medicines, conditions, products, part names, legal terms, people ...) is offered to the linker, and a
+ * strict rule that gets stricter with the size of the list decides. The transcript is never changed: each arc_name keeps
+ * the words as heard (heard, words) beside the entry (entity); state "abstain" = unsure, candidate says what it may be;
+ * src "list"; tag "LIST_TERM" when the words are no tagged name. 0 = off, as before. Not called: as the package says (its linker file
+ * may turn the search on and carry its own cut-offs; without that mark it is off). Tested with
+ * lists up to 3000: above 500 only a whole entry (or alias) links, a part of one comes back as "abstain" with its
+ * candidate; above 3000 everything does. 0 / -1. */
+int arc_at2_set_names_search(arc_at2* m, int on);
+/* 1step Arc Mini, experimental, medicine lists only: finished utterances are also LISTENED to for the names and aliases of
+ * arc_at2_set_names' list. A second reading favours them; a whole listed name found there becomes a link (arc_name, src
+ * "listen") beside the words as heard, only where these sound like it. The transcript is never changed. state "abstain":
+ * a second entry sounds nearly as close (candidate: the closer one) - ask. Live (unfinished) text is not listened to.
+ * start / cont: the pull on a name's first token / on each next one (2 and 3 were tested); 0, 0 = off (default: output
+ * identical to before). Costs a second transcript decode per finished utterance. Needs the tag layer, not the names
+ * linker. Kept until changed. 0 / -1. */
+int arc_at2_set_listen(arc_at2* m, float start, float cont);
 /* One utterance of 16 kHz mono float PCM: the words, tags, heads and names. opt: names (link to the list, default 1
  * when a list is set), events (frame events, default 1); NULL = defaults. NULL on failure (arc_last_error). */
 arc_result* arc_at2_transcribe(arc_at2* m, const float* pcm, size_t n, const arc_options* opt);
@@ -756,6 +776,9 @@ char* arc_at2_hindi_restore(const arc_at2_hindi* h, const int* ids, int n, const
 /* The utterance in Hindi, filled at the utterance's end by an engine with a Hindi model configured, else NULL. Valid
  * until arc_result_free. (A function rather than an arc_utt field, so the ABI stays 2.) */
 const char* arc_utt_hindi(const arc_result* r, int i);
+/* Why arc_utt_hindi is NULL although Hindi is on: "numbers_differ" (the Hindi did not have the numbers of the English),
+ * "too_many_numbers" (more than four in a stretch that cannot be cut); NULL otherwise. Valid until arc_result_free. */
+const char* arc_utt_hindi_why(const arc_result* r, int i);
 
 /* Opt-in extras of an arc_at2 engine (all off by default).
  * arc_at2_set_hindi: on = load <v2 dir>/hindi (c: NULL = arc_at2_hindi_config_default) and translate every final
@@ -921,7 +944,7 @@ void arc_at2_stream_stats(const arc_at2_stream* s, double* compute_s, double* au
  * --------------------------------------------------------------------------------------------------------------- */
 #define ARC_AT2_ASR 1      /* asr/: the streaming RNNT (ONNX Runtime): arc_at2_transcribe, arc_at2_stream_* */
 #define ARC_AT2_TAGS 2     /* tags/: the tag layer (libarc C): every head, arc_at2_tag_text / _tag_words */
-#define ARC_AT2_LINKER 4   /* tags/linker.safetensors: names linked to arc_at2_set_names' list */
+#define ARC_AT2_LINKER 4   /* tags/linker_q4.safetensors or tags/linker.safetensors: names linked to arc_at2_set_names' list (the first one that is there; a damaged one is not replaced by the other) */
 #define ARC_AT2_HINDI 8    /* hindi/: the Hindi line (ONNX Runtime), arc_utt_hindi */
 #define ARC_AT2_COMPONENTS_DEFAULT 0
 enum { ARC_AT2_PRECISION_AUTO = 0, ARC_AT2_PRECISION_INT8 = 1, ARC_AT2_PRECISION_FP32 = 2 };

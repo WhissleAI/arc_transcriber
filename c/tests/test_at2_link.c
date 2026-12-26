@@ -69,7 +69,7 @@ int main(int argc, char** argv) {
     else if (!strcmp(argv[i], "-v")) verbose = 1;
   }
   arc_pool* pool = arc_pool_create(threads);
-  arc_at2_linker* L = arc_at2_linker_load(argv[1]);
+  arc_at2_linker* L = arc_at2_linker_load(argv[1], NULL);
   if (!L) {
     fprintf(stderr, "load: %s\n", arc_geterr());
     return 1;

@@ -593,7 +593,9 @@ static void bias_row(const arc_moon_bias* b, float* row, const int* seq, int n) 
   int nc = 0;
   int cont_tok[256];
   float cont_val[256];
+  int km = 0;
   for (int k = ng < b->maxlen - 1 ? ng : b->maxlen - 1; k >= 1 && !nc; --k) {
+    km = k;
     for (int s = 0; s < b->n; ++s) {
       int len = b->off[s + 1] - b->off[s];
       const int* ids = b->ids + b->off[s];
@@ -617,6 +619,25 @@ static void bias_row(const arc_moon_bias* b, float* row, const int* seq, int n) 
   }
   if (!any_start && !nc) return;
   log_softmax(row, V);
+  /* a listed phrase begun and left unfinished gives its bonus back (so that only whole phrases gain) */
+  float owed = 0;
+  if (nc && b->refund) {
+    int full = 0;
+    for (int s = 0; s < b->n && !full; ++s) {
+      int len = b->off[s + 1] - b->off[s];
+      if (len != km) continue;
+      const int* ids = b->ids + b->off[s];
+      int match = 1;
+      for (int j = 0; j < km && match; ++j)
+        if (ids[j] != gen[ng - km + j]) match = 0;
+      full = match;
+    }
+    if (!full) owed = b->start_bonus + (float)(km - 1) * b->cont_bonus;
+    if (owed > 0) {
+      for (int t = 0; t < V; ++t) row[t] -= owed;
+      for (int c = 0; c < nc; ++c) row[cont_tok[c]] += owed;
+    }
+  }
   /* start bonuses (one per distinct first token: the max weight among its sequences) */
   for (int s = 0; s < b->n; ++s) {
     int t = b->ids[b->off[s]];

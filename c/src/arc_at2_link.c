@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "arc_ntext.h"
+#include "arc_once.h"
 
 #define NF 15
 #define DT 512   /* trunk width */
@@ -258,13 +259,12 @@ static const char* NUMW_TXT =
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen "
     "twenty thirty forty fifty sixty seventy eighty ninety hundred thousand oh";
 static words_t g_ign, g_numw;
-static int g_init = 0;
-static void init_sets(void) {
-  if (g_init) return;
+static arc_once_flag g_sets_once;
+static void build_sets(void) {
   split(IGN_TXT, &g_ign);
   split(NUMW_TXT, &g_numw);
-  g_init = 1;
 }
+static void init_sets(void) { arc_once(&g_sets_once, build_sets); }
 static int in_set(const words_t* s, const char* w) {
   for (int i = 0; i < s->n; ++i)
     if (!strcmp(s->w[i], w)) return 1;
@@ -298,16 +298,15 @@ char* arc_at2_trim_key(const char* key) { return trim_key(key); }
 
 /* ================================================================== hashed n-gram ids */
 static uint32_t crc_tab[256];
-static void crc_init(void) {
-  static int done = 0;
-  if (done) return;
+static arc_once_flag g_crc_once;
+static void build_crc(void) {
   for (uint32_t i = 0; i < 256; ++i) {
     uint32_t c = i;
     for (int k = 0; k < 8; ++k) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
     crc_tab[i] = c;
   }
-  done = 1;
 }
+static void crc_init(void) { arc_once(&g_crc_once, build_crc); }
 static uint32_t crc32s(const char* s, size_t n) {
   uint32_t c = 0xFFFFFFFFu;
   for (size_t i = 0; i < n; ++i) c = crc_tab[(c ^ (unsigned char)s[i]) & 255] ^ (c >> 8);
@@ -504,6 +503,18 @@ static double sound_sim(const char* x, const char* y) {
   return r;
 }
 
+char* arc_at2_sound_key(const char* key) { return skey(key); }
+int arc_at2_only_function_words(const char* key) {
+  init_sets();
+  words_t w;
+  split(key, &w);
+  int r = 1;
+  for (int i = 0; i < w.n && r; ++i) r = is_ign(w.w[i]) || is_num(w.w[i]);
+  words_free(&w);
+  return r;
+}
+double arc_at2_sound_sim(const char* x, const char* y) { return sound_sim(x, y); }
+
 void arc_at2_str_feats(const char* heard, const char* cand, float* f) {
   init_sets();
   char* h = trim_key(heard);
@@ -635,13 +646,16 @@ static int kind_ix(const char* kind) {
 struct arc_at2_linker {
   arc_weights* w;
   arc_file* bagf;
-  const arc_tensor* bag;   /* [262144, 192] F32 or F16, in the mapping */
+  const arc_tensor* bag;   /* [262144, 192] F32, F16 or I8, or [262144, 96] U8 (two 4-bit values, low first, minus 8), in the mapping */
+  const float* bag_s;      /* I8, U8: names.bag.scale [262144] */
   int d, d_bag, K;
   float tau, t_link, t_nil;
   const float *mlp_ln_w, *mlp_ln_b, *mlp1_b, *mlp3_b, *kind_emb, *ctx_ln_w, *ctx_ln_b, *ctx_b, *fuse_b, *kh_b, *nb0_b, *nb2_b,
       *nb2_w, *rr0_b, *rr2_b, *rr4_w, *rr4_b, *rn0_b, *rn2_w, *rn2_b;
   const arc_mat *mlp1, *mlp3, *ctx, *fuse, *kh, *nb0, *rr0, *rr2, *rn0;
 };
+
+const char* arc_at2_linker_meta(const arc_at2_linker* l, const char* key) { return arc_file_metadata(l->bagf, key); }
 
 static int finite_all(const float* x, int64_t n, const char* path, const char* name) {
   for (int64_t i = 0; i < n; ++i)
@@ -652,18 +666,24 @@ static int finite_all(const float* x, int64_t n, const char* path, const char* n
   return 1;
 }
 
-arc_at2_linker* arc_at2_linker_load(const char* dir) {
+arc_at2_linker* arc_at2_linker_load(const char* dir, const char* file) {
   char path[1200];
   arc_at2_linker* l = arc_calloc(sizeof *l);
-  snprintf(path, sizeof path, "%s/linker.safetensors", dir);
+  snprintf(path, sizeof path, "%s/%s", dir, file ? file : "linker.safetensors");
   if (!(l->w = arc_weights_open(path)) || !(l->bagf = arc_file_open(path))) goto fail;
   l->bag = arc_file_find(l->bagf, "names.bag.weight");
-  if (!l->bag || l->bag->ndim != 2 || l->bag->shape[0] != N_BUCKETS || (l->bag->dtype != ARC_F32 && l->bag->dtype != ARC_F16)) {
-    arc_seterr("%s: names.bag.weight missing or not [%d, d] float", path, N_BUCKETS);
+  if (!l->bag || l->bag->ndim != 2 || l->bag->shape[0] != N_BUCKETS || (l->bag->dtype != ARC_F32 && l->bag->dtype != ARC_F16 && l->bag->dtype != ARC_I8 && l->bag->dtype != ARC_U8)) {
+    arc_seterr("%s: names.bag.weight missing or not [%d, d]", path, N_BUCKETS);
     goto fail;
   }
-  l->d_bag = (int)l->bag->shape[1];
+  l->d_bag = (int)l->bag->shape[1] * (l->bag->dtype == ARC_U8 ? 2 : 1);
   arc_weights* w = l->w;
+  if ((l->bag->dtype == ARC_I8 || l->bag->dtype == ARC_U8) && (!(l->bag_s = arc_weights_f32(w, "names.bag.scale", N_BUCKETS)) || !finite_all(l->bag_s, N_BUCKETS, path, "names.bag.scale"))) goto fail;
+  for (int i = 0; l->bag_s && i < N_BUCKETS; ++i)
+    if (l->bag_s[i] <= 0) {
+      arc_seterr("%s: names.bag.scale holds a value of zero or below", path);
+      goto fail;
+    }
   int64_t sh[8];
   if (arc_weights_shape(w, "kind_emb.weight", sh) != 2 || sh[0] != NK) {
     arc_seterr("%s: kind_emb.weight", path);
@@ -752,6 +772,14 @@ static void names_enc(const arc_at2_linker* l, arc_pool* pool, int* const* ids, 
       if (l->bag->dtype == ARC_F32) {
         const float* e = (const float*)l->bag->data + row;
         for (int c = 0; c < db; ++c) r[c] += e[c];
+      } else if (l->bag->dtype == ARC_I8) {
+        const int8_t* e = (const int8_t*)l->bag->data + row;
+        float q = l->bag_s[ids[i][k]];
+        for (int c = 0; c < db; ++c) r[c] += q * e[c];
+      } else if (l->bag->dtype == ARC_U8) {
+        const uint8_t* e = (const uint8_t*)l->bag->data + row / 2;
+        float q = l->bag_s[ids[i][k]];
+        for (int c = 0; c < db; c += 2) r[c] += q * ((e[c / 2] & 15) - 8), r[c + 1] += q * ((e[c / 2] >> 4) - 8);
       } else {
         const uint16_t* e = (const uint16_t*)l->bag->data + row;
         for (int c = 0; c < db; ++c) r[c] += arc_half_to_float(e[c]);
@@ -939,7 +967,7 @@ arc_at2_list* arc_at2_list_new(arc_at2_linker* l, arc_pool* pool, const arc_name
   arc_free(nids);
   for (int64_t c = 0; c < (int64_t)R * d; ++c)
     if (!isfinite(x->E[c])) {
-      arc_seterr("the names linker's name table is damaged (a value that is no number): download linker.safetensors again");
+      arc_seterr("the names linker's name table is damaged (a value that is no number): download the linker file again");
       arc_at2_list_free(x);
       return NULL;
     }
@@ -965,6 +993,8 @@ void arc_at2_list_free(arc_at2_list* x) {
 int arc_at2_list_size(const arc_at2_list* x) { return x ? x->n : 0; }
 const char* arc_at2_list_name(const arc_at2_list* x, int i) { return x && i >= 0 && i < x->n ? x->names[i] : NULL; }
 int arc_at2_list_rows(const arc_at2_list* x) { return x ? x->rows : 0; }
+const char* arc_at2_list_key(const arc_at2_list* x, int row) { return x->keys[row]; }
+int arc_at2_list_entry(const arc_at2_list* x, int row) { return x->row_e[row]; }
 const float* arc_at2_list_emb(const arc_at2_list* x) { return x ? x->E : NULL; }
 
 /* ================================================================== linking */

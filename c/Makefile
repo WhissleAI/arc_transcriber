@@ -37,8 +37,8 @@ endif
 SRC := $(filter-out src/arc_nft2_ort.c src/arc_nft2_none.c,$(wildcard src/*.c)) $(NFT2_BE)
 HDR := $(wildcard src/*.h include/*.h)
 OBJ := $(patsubst src/%.c,$(B)/%.o,$(SRC))
-UNIT := test_num test_ntext test_tidy test_date test_post test_echo test_speaker test_alias test_lm test_at2_hnum test_at2_config test_at2_live test_voiced
-TESTS := $(UNIT) test_moon test_tok test_transcribe test_full store_hash test_whole_long test_score test_stream test_at2_asr test_at2_tags test_at2_link test_at2_api test_at2_hindi test_at2_hindi_api test_at2_live_hindi
+UNIT := test_num test_ntext test_tidy test_date test_post test_echo test_speaker test_alias test_lm test_at2_hnum test_at2_numbers test_at2_threads test_at2_config test_at2_live test_voiced
+TESTS := $(UNIT) test_moon test_tok test_transcribe test_full store_hash test_whole_long test_score test_stream test_at2_asr test_at2_tags test_at2_link test_at2_api test_at2_hindi test_at2_hindi_api test_at2_live_hindi test_at2_listen
 
 all: $(B)/libarc.a $(B)/arc-transcribe $(B)/arc-stream $(B)/arc-score $(B)/arc-parity $(B)/arc-trim $(B)/arc-nft2 $(B)/arc-at2 $(B)/arc-at2-stream $(B)/arc-at2-live-eval $(B)/nft2-app-example $(B)/at2-live-example $(addprefix $(B)/,$(TESTS))
 
@@ -101,6 +101,8 @@ test: $(addprefix $(B)/,$(UNIT))
 	$(B)/test_alias tests/data/alias.jsonl
 	$(B)/test_lm $(B)
 	$(B)/test_at2_hnum tests/data/hnum.jsonl
+	$(B)/test_at2_numbers
+	$(B)/test_at2_threads
 	$(B)/test_at2_config $(AT2) $(if $(AT2),../examples/example_synth.wav)
 	$(B)/test_at2_live
 	$(B)/test_voiced
@@ -119,6 +121,10 @@ install: $(B)/libarc.a $(B)/arc-transcribe $(B)/arc-stream
 	cp $(B)/libarc.a $(PREFIX)/lib/
 	cp include/arc.h $(PREFIX)/include/
 	cp $(B)/arc-transcribe $(B)/arc-stream $(PREFIX)/bin/
+# the first use of the shared tables by several threads, under the thread sanitizer (Linux, "unexpected memory mapping": setarch -R make tsan)
+tsan:
+	CFLAGS="-O1 -g -fsanitize=thread" $(MAKE) B=build/tsan build/tsan/test_at2_threads
+	build/tsan/test_at2_threads
 clean:
 	rm -rf build
-.PHONY: all clean test parity install shared
+.PHONY: all clean test tsan parity install shared

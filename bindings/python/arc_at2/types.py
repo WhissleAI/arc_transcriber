@@ -78,6 +78,7 @@ class Utterance(_Dict):
     act: Optional[Label] = None       # the act head's best label (none: no act)
     heads: Dict[str, Head] = field(default_factory=dict)
     hindi: Optional[str] = None       # the Hindi line, when the model has Hindi on
+    hindi_why: Optional[str] = None   # why there is none although Hindi is on: "numbers_differ", "too_many_numbers"
 
 
 @dataclass

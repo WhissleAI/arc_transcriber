@@ -84,6 +84,7 @@ typedef struct {
   float start_bonus, cont_bonus;
   int maxlen;
   int prompt_len;          /* BiasProcessor.p0: the generated part starts here in the decoder input (1) */
+  int refund;
 } arc_moon_bias;
 
 typedef struct {

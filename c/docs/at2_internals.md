@@ -56,7 +56,7 @@ name (person, team, organization, place, product, event, law, work, space kinds;
 |---|---|
 | `tags.json` | dims, the heads in output order (name, kind, size, labels, regression z-stats), linker dims and thresholds |
 | `tags.safetensors` | tag layer, float32 (85 MB); `--int8`: int8 linear weights + float16 row scales (25 MB) |
-| `linker.safetensors` | names linker, float32 (203 MB, mostly the 262,144 x 192 n-gram table); `--bag-f16`: 103 MB |
+| `linker_q4.safetensors` or `linker.safetensors` | names linker, optional. The 262,144 x 192 n-gram table is nearly all of it: float32 203 MB, float16 103 MB, 8-bit 54 MB, 4-bit 28 MB. The first file that is there is used; a damaged one is not replaced by the other. Libraries before 1.8.4 do not open a model whose `linker.safetensors` has an 8-bit or 4-bit table, so ship that one as `linker_q4.safetensors`, which they ignore |
 | `tokenizer.model` | the ASR SentencePiece model (BPE, 1,024 pieces): words are re-tokenised one by one |
 
 ### Tag layer
@@ -124,6 +124,38 @@ in one matrix product; the top 32 are reranked with 15 string / sound-alike feat
 the list check (an exact name / alias, or a partial name held by one entry) and the string snap (difflib ratio,
 phonetic key) turn `not_in_list` / `abstain` into `linked` (`arc_name.via` "alias", "partial", "snap"). Thresholds
 `t_link` / `t_nil` (0.5) are in `tags.json`.
+
+### Looking for the list in all words (1.8.4)
+
+`arc_at2_set_names_search(m, 1)`: every run of 1 to 5 words that sounds like a list entry is offered to the linker, tagged as a
+name or not, and one rule decides. The older check of tagged names does not run then. The transcript never changes; each record
+has the words as heard beside the entry. A package can switch it on itself: metadata `names_search` = `1` in the linker file, which
+may also carry its own cut-offs (`names_rule`). Without that mark it is off.
+
+- sound score needed: .82 + .1 log10(entries / 50), never below .82 or above .90
+- linker: confidence at least .3, "not in the list" below .5, lead over the second entry at least .6 (.9 for lists up to 20)
+- 501 to 3,000 entries: only a whole entry or alias links; a part of one ("sugar" for "invert sugar") comes back as `abstain`
+- above 3,000: nothing links, everything comes back as `abstain` with its candidate
+
+A missing linker file, or one that cannot be read, does not stop the model: `arc_at2_set_names` then fails and says which.
+
+Measured with 1step Arc Mini's 60,000 save, on what it heard. Right: listed terms said that were linked. False: links per 1,000
+words to entries not said, away from any known term. 95% ranges by recording.
+
+| held-out speech, entries | right | false | another entry linked when the term is not listed |
+|---|---|---|---|
+| 10 | 79% (74 to 82) | 0 | .2% (0 to .5) |
+| 50 | 80% (75 to 84) | 0 | 2.2% (.8 to 3.3) |
+| 200 | 80% (75 to 83) | .1 (0 to .3) | 2.3% (1.2 to 3.3) |
+| 500 | 78% (73 to 81) | .5 (.2 to 1.0) | 2.0% (.9 to 3.6) |
+| 1,000 | 77% (72 to 80) | 0 | 1.1% (.4 to 2.0) |
+| 3,000 | 75% (70 to 78) | .3 (0 to .7) | .9% (.3 to 1.7) |
+
+- Weak kinds: people 58%, medicines in accented speech 24% (200 entries). Medicines are mostly lost in hearing.
+- General medical terms (Eka) fall from 51% to 46% at 1,000 entries because parts of an entry no longer link.
+- Labels corrected after looking: the first count called a link false when the entry was in fact said but missing from the labels.
+  These figures leave such links out. The rule was not changed for that recount, but its settings for short and for long lists were
+  chosen, on training-side clips, after this held-out set had been looked at, so it is not a blind test of those.
 
 ### Parity (40 reference clips: 12 held-out test sources x 3 + 4 LibriSpeech test-clean, 295 s)
 
@@ -243,8 +275,10 @@ at2-v2-int8/                   arc_at2_create(dir)
 ### v2 extras (opt-in) and speed
 
 - `arc_at2_set_hindi(m, 1, &cfg, err, n)` loads `<v2>/hindi` and fills `arc_utt_hindi(r, i)` for every final.
-  - With `cfg.num_placeholders` (on by default), each spoken number the tag layer's num head marks is replaced by a placeholder marker, up to 4 per utterance.
-  - The tag layer reruns on the rewritten words, the decoder must emit every marker exactly once, and each marker is restored as a Hindi-style number (digits, or lakh / crore).
+  - With `cfg.num_placeholders` (on by default), every number of the words becomes a placeholder marker (`arc_at2_number_spans`): written digits as written; digits said one by one or in groups, with "oh", "double" and "triple", digit for digit (`code_at`); other spoken numbers from 100, with several parts or with decimals; 10 to 99 when the num head marks them. Numbers stay strings; none goes through a number type. A sentence without a number word takes the 1.8.3 path unchanged.
+  - Up to 4 markers per pass. With more, the words are cut at sentence ends, commas or "and", "but", "then", "or", and translated in parts.
+  - `arc_at2_number_check` then compares the numbers of both lines, both ways. If they differ, a second try marks small numbers and ordinals too; if that differs as well, there is no Hindi and `arc_utt_hindi_why` says so.
+  - The tag layer reruns on the rewritten words, the decoder must emit every marker exactly once, and each marker is restored as written, or as a Hindi-style number for spoken ones (digits, or lakh / crore).
   - Code: `src/arc_at2_hnum.*`.
 - `arc_at2_keep_trunk(m, 1)` keeps the tag trunk's rows, `[CLS | T audio | W words]` × 512, for `arc_utt_trunk`.
 - `arc_at2_set_lookahead(m, "70,6")` picks the ASR chunking; the default is `asr/config.json`'s.

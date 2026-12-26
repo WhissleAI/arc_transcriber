@@ -299,6 +299,10 @@ const char* arc_utt_hindi(const arc_result* r, int i) {
   const result_full* f = (const result_full*)r;
   return f->utt_hindi ? f->utt_hindi[i] : NULL;
 }
+const char* arc_utt_hindi_why(const arc_result* r, int i) {
+  const arc_utt_heads_b* hb = arc_result_heads(r);
+  return hb && i >= 0 && i < r->n_utts ? hb[i].hindi_why : NULL;
+}
 
 void arc_result_free(arc_result* r) {
   if (r) arc_arena_free(((result_full*)r)->a);
