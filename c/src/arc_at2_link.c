@@ -504,6 +504,16 @@ static double sound_sim(const char* x, const char* y) {
   return r;
 }
 
+char* arc_at2_sound_key(const char* key) { return skey(key); }
+int arc_at2_only_function_words(const char* key) {
+  init_sets();
+  words_t w;
+  split(key, &w);
+  int r = 1;
+  for (int i = 0; i < w.n && r; ++i) r = is_ign(w.w[i]) || is_num(w.w[i]);
+  words_free(&w);
+  return r;
+}
 double arc_at2_sound_sim(const char* x, const char* y) { return sound_sim(x, y); }
 
 void arc_at2_str_feats(const char* heard, const char* cand, float* f) {
@@ -950,6 +960,8 @@ void arc_at2_list_free(arc_at2_list* x) {
 int arc_at2_list_size(const arc_at2_list* x) { return x ? x->n : 0; }
 const char* arc_at2_list_name(const arc_at2_list* x, int i) { return x && i >= 0 && i < x->n ? x->names[i] : NULL; }
 int arc_at2_list_rows(const arc_at2_list* x) { return x ? x->rows : 0; }
+const char* arc_at2_list_key(const arc_at2_list* x, int row) { return x->keys[row]; }
+int arc_at2_list_entry(const arc_at2_list* x, int row) { return x->row_e[row]; }
 const float* arc_at2_list_emb(const arc_at2_list* x) { return x ? x->E : NULL; }
 
 /* ================================================================== linking */

@@ -25,6 +25,8 @@ void arc_at2_list_free(arc_at2_list* x);
 int arc_at2_list_size(const arc_at2_list* x);
 const char* arc_at2_list_name(const arc_at2_list* x, int i);
 int arc_at2_list_rows(const arc_at2_list* x);
+const char* arc_at2_list_key(const arc_at2_list* x, int row);   /* a name's or alias's spoken form */
+int arc_at2_list_entry(const arc_at2_list* x, int row);
 const float* arc_at2_list_emb(const arc_at2_list* x);   /* [rows, 256] the encoded names / aliases */
 
 #define ARC_AT2_K 32
@@ -71,6 +73,8 @@ char* arc_at2_phon_key(const char* key);  /* malloc'd */
 char* arc_at2_trim_key(const char* key);  /* command / function words off both ends; malloc'd */
 int arc_at2_ngram_ids(const char* key, int** ids);   /* malloc'd, sorted; returns the count */
 double arc_at2_sound_sim(const char* key, const char* other);   /* 0..1, how alike two spoken forms sound */
+char* arc_at2_sound_key(const char* key);  /* malloc'd */
+int arc_at2_only_function_words(const char* key);   /* every word is a function, command or number word */
 void arc_at2_str_feats(const char* heard_key, const char* cand_key, float* out15);
 
 #endif

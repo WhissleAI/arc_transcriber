@@ -10,6 +10,7 @@
 #include "arc_at2_hnum.h"
 #include "arc_at2_link.h"
 #include "arc_at2_listen.h"
+#include "arc_at2_search.h"
 #include "arc_at2_live.h"
 #include "arc_at2_tags.h"
 #include "arc_ctype.h"
@@ -52,6 +53,7 @@ struct arc_at2 {
   int asr_moon;
   arc_engine* moon;
   int moon_tried;
+  int search;                        /* arc_at2_set_names_search */
   float listen_start, listen_cont;   /* arc_at2_set_listen: 0 = off */
   char** listen;                     /* the list's names and aliases, as given and in lower case */
   int n_listen;
@@ -159,6 +161,13 @@ static void listen_list(arc_at2* m, const arc_name_entry* names, int n) {
     for (int j = 0; j < names[i].n_aliases; ++j) listen_add(m, names[i].aliases[j]);
   }
   if (m->moon && m->listen_cont > 0) listen_apply(m);
+}
+
+int arc_at2_set_names_search(arc_at2* m, int on) {
+  arc_clearerr();
+  if (!m) FAIL_INT(ARC_E_ARG, "arc_at2_set_names_search: NULL model");
+  m->search = on != 0;
+  return 0;
 }
 
 int arc_at2_set_listen(arc_at2* m, float start, float cont) {
@@ -944,6 +953,108 @@ int arc_at2_set_sound_only(arc_at2* m, const char* const* heads, int n) {
   return 0;
 }
 
+/* names with arc_at2_set_names_search: every run of words that sounds like a list entry, tagged or not, by the strict rule;
+ * then the tagged names that got no entry, as not_in_list. heard is always the words as transcribed. */
+static void names_search(arc_at2* m, arc_result_build* R, const arc_at2_decoded* d, int he, const char* const* words, const wtime* ws, const float* st, int W) {
+  arc_arena* A = R->arena;
+  const arc_at2_head* hd = arc_at2_tags_head(m->tags, he);
+  arc_at2_offer* of;
+  int no = arc_at2_list_offers(m->list, words, W, &of), S = 0, cap = no + d->n_spans + 1;
+  arc_at2_find* sp = arc_calloc(sizeof *sp * (size_t)cap);
+  const arc_at2_span** tag = arc_calloc(sizeof(void*) * (size_t)cap);
+  for (int i = 0; i < no; ++i) sp[S++] = (arc_at2_find){of[i].a, of[i].b, 0, of[i].sim, ARC_AT2_ABSTAIN, -1, 0};
+  for (int i = 0; i < d->n_spans; ++i) {
+    const arc_at2_span* s = &d->spans[i];
+    if (s->head != he || s->w1 - s->w0 > 8 || !type_kind(hd->labels[s->label])) continue;
+    int j = 0;
+    while (j < no && (sp[j].a != s->w0 || sp[j].b != s->w1)) ++j;
+    if (j == no) j = S++, sp[j] = (arc_at2_find){s->w0, s->w1, 0, -1, ARC_AT2_ABSTAIN, -1, 0};
+    sp[j].tagged = 1;
+    tag[j] = s;
+  }
+  arc_free(of);
+  if (S) {
+    int(*w2)[2] = arc_malloc(sizeof(int[2]) * (size_t)S);
+    const char** heard = arc_malloc(sizeof(char*) * (size_t)S);
+    for (int i = 0; i < S; ++i) {
+      w2[i][0] = sp[i].a, w2[i][1] = sp[i].b;
+      size_t len = 1;
+      for (int w = sp[i].a; w < sp[i].b; ++w) len += strlen(words[w]) + 1;
+      char* h = arc_arena_alloc(A, len);
+      h[0] = 0;
+      for (int w = sp[i].a; w < sp[i].b; ++w) {
+        if (w > sp[i].a) strcat(h, " ");
+        strcat(h, words[w]);
+      }
+      heard[i] = h;
+    }
+    arc_at2_link_res* res = arc_calloc(sizeof *res * (size_t)S);
+    arc_at2_find* f = arc_malloc(sizeof *f * (size_t)(2 * S));
+    arc_at2_link_spans(m->linker, m->pool, m->list, st, W, (const int(*)[2])w2, S, heard, res);
+    int n = arc_at2_search_decide(sp, res, S, arc_at2_list_size(m->list), f), kept = n;
+    for (int i = 0; i < S; ++i) {   /* tagged names without an entry stay visible */
+      int over = !sp[i].tagged;
+      for (int j = 0; j < kept; ++j) over |= f[j].a < sp[i].b && f[j].b > sp[i].a;
+      if (over) continue;
+      f[n] = sp[i];
+      f[n].state = ARC_AT2_NOT_IN_LIST;
+      f[n].entry = -1;
+      f[n++].p = res[i].p_not_in_list;
+    }
+    for (int i = 1; i < n; ++i)   /* word order */
+      for (int j = i; j > 0 && f[j].a < f[j - 1].a; --j) {
+        arc_at2_find t = f[j];
+        f[j] = f[j - 1];
+        f[j - 1] = t;
+      }
+    arc_name* nm = arc_arena_alloc(A, sizeof(arc_name) * (size_t)(n + 1));
+    memset(nm, 0, sizeof(arc_name) * (size_t)(n + 1));
+    for (int i = 0; i < n; ++i) {
+      arc_name* x = &nm[i];
+      int k = 0;
+      while (sp[k].a != f[i].a || sp[k].b != f[i].b) ++k;
+      const char* best = res[k].n_cand ? arc_arena_strdup(A, arc_at2_list_name(m->list, res[k].cand[0])) : NULL;
+      x->start = ws[f[i].a].start;
+      x->end = ws[f[i].b - 1].end;
+      x->tag = tag[k] ? arc_arena_strdup(A, hd->labels[tag[k]->label]) : "LIST_TERM";
+      x->heard = heard[k];
+      x->kb_index = f[i].state == ARC_AT2_LINKED ? f[i].entry : -1;
+      x->entity = x->kb_index >= 0 ? best : NULL;
+      x->state = arc_at2_state_name(f[i].state);
+      x->p = f[i].p;
+      x->model_entity = best;
+      x->model_p = res[k].n_cand ? res[k].cand_p[0] : -1.0f;
+      x->src = sp[k].sim >= 0 ? "list" : "model";
+      x->snap_score = -1.0f;
+      x->span_p = tag[k] ? tag[k]->p : -1.0f;
+      x->show = 1;
+      x->n_words = f[i].b - f[i].a;
+      arc_word* aw = arc_arena_alloc(A, sizeof(arc_word) * (size_t)(x->n_words + 1));
+      memset(aw, 0, sizeof(arc_word) * (size_t)(x->n_words + 1));
+      for (int w = 0; w < x->n_words; ++w) {
+        aw[w].text = arc_arena_strdup(A, words[f[i].a + w]);
+        aw[w].start = ws[f[i].a + w].start;
+        aw[w].end = ws[f[i].a + w].end;
+        aw[w].tag = x->tag;
+        aw[w].tag_begin = w == 0;
+        aw[w].conf = -1.0f;
+      }
+      x->words = aw;
+      x->candidate = f[i].state == ARC_AT2_ABSTAIN ? best : NULL;   /* unsure: what it may be */
+      x->candidate_kb_index = f[i].state == ARC_AT2_ABSTAIN ? f[i].entry : -1;
+      x->candidate_p = f[i].state == ARC_AT2_ABSTAIN ? f[i].p : -1.0f;
+    }
+    R->names = nm;
+    R->n_names = n;
+    arc_free(res);
+    arc_free(f);
+    arc_free(w2);
+    arc_free(heard);
+  }
+  arc_free(sp);
+  arc_free(tag);
+}
+
 /* E: the encoder's early layers for models that read them (arc_at2_tags_run_early), or NULL */
 static arc_result* run_ex(arc_at2* m, const float* H, const float* E, int T, const wtime* ws, int nw, const char* text, float t0, float t1,
                           const arc_options* o, int hindi_beam, live_ctx* lc) {
@@ -1086,7 +1197,9 @@ static arc_result* run_ex(arc_at2* m, const float* H, const float* E, int T, con
     }
   /* names: linkable entity spans (<= 8 words) against the list */
   int he = arc_at2_tags_head_index(tg, "ent");
-  if (want_names && m->list && he >= 0 && to.W) {
+  if (want_names && m->list && he >= 0 && to.W && m->search) {
+    names_search(m, R, &d, he, words, ws, to.trunk + (size_t)(1 + to.T) * to.D, to.W);
+  } else if (want_names && m->list && he >= 0 && to.W) {
     int S = 0;
     int(*sp)[2] = arc_malloc(sizeof(int[2]) * (size_t)(d.n_spans + 1));
     const char** heard = arc_malloc(sizeof(char*) * (size_t)(d.n_spans + 1));

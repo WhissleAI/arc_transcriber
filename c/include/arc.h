@@ -668,6 +668,12 @@ arc_at2* arc_at2_create(const char* dir, int threads, char* err, size_t err_len)
 void arc_at2_destroy(arc_at2* m);
 /* The names list for linking (arc_name records), encoded once; n = 0 clears it. 0 / -1. */
 int arc_at2_set_names(arc_at2* m, const arc_name_entry* names, int n);
+/* 1: look for the list in all the words, not only in words already tagged as names: every run of 1 to 5 words that sounds
+ * like an entry (medicines, conditions, products, part names, legal terms, people ...) is offered to the linker, and a
+ * strict rule that gets stricter with the size of the list decides. The transcript is never changed: each arc_name keeps
+ * the words as heard (heard, words) beside the entry (entity); state "abstain" = unsure, candidate says what it may be;
+ * src "list"; tag "LIST_TERM" when the words are no tagged name. 0 (default) = as before. 0 / -1. */
+int arc_at2_set_names_search(arc_at2* m, int on);
 /* 1step Arc Mini, experimental, medicine lists only: finished text also LISTENS for the names and aliases of
  * arc_at2_set_names' list. A second reading favours them; a whole listed name is taken over only where the plain words
  * sound like it. Live (unfinished) text stays plain. start / cont: the pull on a name's first token / on each next one

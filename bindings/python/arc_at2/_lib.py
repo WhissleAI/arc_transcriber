@@ -211,6 +211,8 @@ def _declare(L):
     f("arc_at2_head_desc", i, vp, i, C.POINTER(arc_at2_head_info))
     f("arc_at2_set_names", i, vp, C.POINTER(arc_name_entry), i)
     f("arc_at2_set_lookahead", i, vp, cp)
+    if hasattr(L, "arc_at2_set_names_search"):
+        f("arc_at2_set_names_search", i, vp, i)
     if hasattr(L, "arc_at2_set_listen"):
         f("arc_at2_set_listen", i, vp, C.c_float, C.c_float)
     f("arc_at2_transcribe", R, vp, c_float_p, sz, C.POINTER(arc_options))

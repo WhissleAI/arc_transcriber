@@ -4,6 +4,7 @@
 #include "arc.h"
 #include "../src/arc_moon.c"
 #include "../src/arc_at2_listen.h"
+#include "../src/arc_at2_search.h"
 
 static int bad = 0;
 #define CHECK(x, what) do { if (!(x)) { printf("FAIL %s\n", what); ++bad; } } while (0)
@@ -123,6 +124,7 @@ static void whole(const char* dir, const char* wav) {
 int main(void) {
   unit();
   check_merge();
+  CHECK(near_(arc_at2_search_floor(50), .82f) && near_(arc_at2_search_floor(10), .7501f) && arc_at2_search_floor(1000) == .9f, "the search gets stricter with the list");
   const char *d = getenv("ARC_AT2_MINI"), *w = getenv("ARC_AT2_WAV16");
   if (d && w) whole(d, w); else printf("model part skipped (ARC_AT2_MINI, ARC_AT2_WAV16)\n");
   printf(bad ? "%d FAILED\n" : "test_at2_listen ok\n", bad);

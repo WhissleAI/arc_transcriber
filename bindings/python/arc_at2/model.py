@@ -331,6 +331,14 @@ class Model:
         if self._lib.arc_at2_set_names(self._handle(), arr if n else None, n):
             _raise("set_names")
 
+    def set_names_search(self, on: bool = True):
+        """look for the names list in all words, not only in tagged names (medicines, products, part names ...). The
+        text never changes: each name keeps the words as heard beside the list entry; state "abstain" = unsure."""
+        if not hasattr(self._lib, "arc_at2_set_names_search"):
+            raise UnsupportedError("set_names_search is not in this libarc", L.E_UNSUPPORTED)
+        if self._lib.arc_at2_set_names_search(self._handle(), int(on)):
+            _raise("set_names_search")
+
     def set_listen(self, start: float = 2.0, cont: float = 3.0):
         """experimental, medicine lists only: finished text also LISTENS for the names of set_names (a second, list-aware
         reading; a listed name is taken over only where the plain words sound like it). Live text stays plain. 0, 0 = off
