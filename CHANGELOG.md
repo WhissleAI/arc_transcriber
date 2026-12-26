@@ -3,7 +3,7 @@
 Library versions of the C runtime in `c/` (`ARC_VERSION`). The ABI has been 2 throughout. Model versions are listed on the
 [model page](https://huggingface.co/WhissleAI/arc-transcriber).
 
-## 1.8.3 (candidate, not released)
+## 1.8.3 (2026-12-26)
 
 - New: `arc_at2_set_sound_only` (Python: `Model.set_sound_only`). The named heads are read from the sound alone, by a second pass of
   the tag layer without the words. Off by default; when off, results are identical to 1.8.2.
