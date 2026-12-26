@@ -281,7 +281,7 @@ static void build_bias(arc_engine* e, const char* const* names, int n_names, con
     arc_free(forms);
   }
   e->bias = (arc_moon_bias){e->nb_seq, e->nb_off, e->nb_ids, e->nb_w, e->nb_start > 0 ? e->nb_start : 2.0f,
-                            e->nb_cont > 0 ? e->nb_cont : 1.5f, e->nb_maxlen, 1};
+                            e->nb_cont > 0 ? e->nb_cont : 1.5f, e->nb_maxlen, 1, e->nb_refund};
 }
 
 int arc_set_bias(arc_engine* e, const char* const* names, int n) {
@@ -353,6 +353,12 @@ int arc_set_lm_weight(arc_engine* e, float weight) {
 }
 
 float arc_lm_weight(const arc_engine* e) { return e && e->lm ? e->procs.lm_weight : 0.0f; }
+
+int arc_set_bias_whole(arc_engine* e, int on) {
+  if (!e) return -1;
+  e->nb_refund = e->bias.refund = on != 0;
+  return 0;
+}
 
 int arc_set_bias_strength(arc_engine* e, float start_bonus, float cont_bonus) {
   if (!e || start_bonus < 0 || cont_bonus < 0) return -1;

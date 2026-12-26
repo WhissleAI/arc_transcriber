@@ -138,6 +138,7 @@ struct arc_engine {
   int nb_seq, *nb_off, *nb_ids;
   float* nb_w;
   int nb_maxlen;
+  int nb_refund;   /* arc_set_bias_whole: only whole phrases gain */
   float nb_start, nb_cont;   /* bias strength (arc_set_bias_strength; 0 = bias.py DEFAULT 2.0 / 1.5) */
   arc_moon_bias bias;
   struct {

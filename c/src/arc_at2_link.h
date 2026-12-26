@@ -70,6 +70,7 @@ char* arc_at2_spoken(const char* text);   /* malloc'd */
 char* arc_at2_phon_key(const char* key);  /* malloc'd */
 char* arc_at2_trim_key(const char* key);  /* command / function words off both ends; malloc'd */
 int arc_at2_ngram_ids(const char* key, int** ids);   /* malloc'd, sorted; returns the count */
+double arc_at2_sound_sim(const char* key, const char* other);   /* 0..1, how alike two spoken forms sound */
 void arc_at2_str_feats(const char* heard_key, const char* cand_key, float* out15);
 
 #endif

@@ -331,6 +331,15 @@ class Model:
         if self._lib.arc_at2_set_names(self._handle(), arr if n else None, n):
             _raise("set_names")
 
+    def set_listen(self, start: float = 2.0, cont: float = 3.0):
+        """experimental, medicine lists only: finished text also LISTENS for the names of set_names (a second, list-aware
+        reading; a listed name is taken over only where the plain words sound like it). Live text stays plain. 0, 0 = off
+        (the default: output identical to before)."""
+        if not hasattr(self._lib, "arc_at2_set_listen"):
+            raise UnsupportedError("set_listen is not in this libarc", L.E_UNSUPPORTED)
+        if self._lib.arc_at2_set_listen(self._handle(), start, cont):
+            _raise("set_listen")
+
     def set_lookahead(self, lookahead: Optional[str]):
         if self._lib.arc_at2_set_lookahead(self._handle(), _enc(lookahead)):
             _raise("set_lookahead")

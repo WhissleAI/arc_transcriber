@@ -504,6 +504,8 @@ static double sound_sim(const char* x, const char* y) {
   return r;
 }
 
+double arc_at2_sound_sim(const char* x, const char* y) { return sound_sim(x, y); }
+
 void arc_at2_str_feats(const char* heard, const char* cand, float* f) {
   init_sets();
   char* h = trim_key(heard);

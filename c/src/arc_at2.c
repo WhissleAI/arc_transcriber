@@ -9,8 +9,10 @@
 
 #include "arc_at2_hnum.h"
 #include "arc_at2_link.h"
+#include "arc_at2_listen.h"
 #include "arc_at2_live.h"
 #include "arc_at2_tags.h"
+#include "arc_ctype.h"
 #include "arc_engine.h"
 #include "arc_text.h"
 #if defined(__has_include)
@@ -50,6 +52,9 @@ struct arc_at2 {
   int asr_moon;
   arc_engine* moon;
   int moon_tried;
+  float listen_start, listen_cont;   /* arc_at2_set_listen: 0 = off */
+  char** listen;                     /* the list's names and aliases, as given and in lower case */
+  int n_listen;
 };
 
 /* ------------------------------------------------------------------ errors (arc_last_error / arc_last_error_code) */
@@ -122,6 +127,49 @@ static int asr_is_moon(const char* dir) {
   return k;
 }
 
+static void listen_apply(arc_at2* m) {
+  int on = m->listen_cont > 0 && m->n_listen > 0;
+  arc_set_bias(m->moon, on ? (const char* const*)m->listen : NULL, on ? m->n_listen : 0);
+  if (m->listen_cont > 0) arc_set_bias_strength(m->moon, m->listen_start, m->listen_cont);
+  arc_set_bias_whole(m->moon, on);
+}
+
+static void listen_free(arc_at2* m) {
+  for (int i = 0; i < m->n_listen; ++i) arc_free(m->listen[i]);
+  arc_free(m->listen);
+  m->listen = NULL;
+  m->n_listen = 0;
+}
+
+static void listen_add(arc_at2* m, const char* x) {
+  if (!x || !x[0]) return;
+  m->listen[m->n_listen++] = arc_strdup(x);
+  char* y = arc_strdup(x);
+  for (char* c = y; *c; ++c) *c = (char)arc_tolower((unsigned char)*c);
+  m->listen[m->n_listen++] = y;   /* build_bias drops doubles */
+}
+
+static void listen_list(arc_at2* m, const arc_name_entry* names, int n) {
+  listen_free(m);
+  int k = 0;
+  for (int i = 0; i < n; ++i) k += 1 + (names[i].n_aliases > 0 ? names[i].n_aliases : 0);
+  if (k) m->listen = arc_calloc(sizeof(char*) * (size_t)(2 * k));
+  for (int i = 0; i < n; ++i) {
+    listen_add(m, names[i].name);
+    for (int j = 0; j < names[i].n_aliases; ++j) listen_add(m, names[i].aliases[j]);
+  }
+  if (m->moon && m->listen_cont > 0) listen_apply(m);
+}
+
+int arc_at2_set_listen(arc_at2* m, float start, float cont) {
+  arc_clearerr();
+  if (!m || !(start >= 0) || !(cont >= 0)) FAIL_INT(ARC_E_ARG, "arc_at2_set_listen: NULL model or a strength < 0");
+  m->listen_start = start;
+  m->listen_cont = cont;
+  if (m->moon) listen_apply(m);
+  return 0;
+}
+
 static arc_engine* at2_moon(arc_at2* m) {
   if (m->moon) return m->moon;
   if (m->moon_tried) {
@@ -133,11 +181,12 @@ static arc_engine* at2_moon(arc_at2* m) {
   snprintf(p, sizeof p, "%s/asr", m->dir);
   m->moon = arc_create_ex(p, m->threads, ARC_TRANSCRIPT_ONLY, err, sizeof err);
   if (!m->moon) arc_seterr_code(ARC_E_MODEL, "ASR (%s): %s", p, err[0] ? err : arc_geterr());
+  if (m->moon) listen_apply(m);
   return m->moon;
 }
 
 /* the Moonshine ASR on pcm: words (times from the clip start), and the tag layer's 80 ms frames (*H, *T) */
-static arc_result* moon_words(arc_at2* m, const float* pcm, size_t n, int beams, int one_utt, float** H, int* T) {
+static arc_result* moon_words(arc_at2* m, const float* pcm, size_t n, int beams, int one_utt, int listen, float** H, int* T) {
   arc_engine* e = at2_moon(m);
   if (!e) return NULL;
   arc_options to;
@@ -146,6 +195,7 @@ static arc_result* moon_words(arc_at2* m, const float* pcm, size_t n, int beams,
   to.words = 1;
   to.beams = beams;
   to.one_utterance = one_utt;
+  to.bias_names = listen;
   arc_result* t = arc_transcribe(e, pcm, n, &to);
   if (!t) {
     arc_seterr_code(ARC_E_RUNTIME, "Moonshine ASR: %s", arc_last_error());
@@ -175,6 +225,26 @@ static arc_ext_word* moon_ext(const arc_result* t, float off, int* nw) {
     }
   *nw = k;
   return ew;
+}
+
+#define LISTEN_SIM .65   /* chosen on half of the speakers of the confirmation set */
+/* the finished words of pcm: the plain transcript; while listening for a list, with its names taken over where they sound right */
+static arc_ext_word* moon_final(arc_at2* m, const float* pcm, size_t n, const arc_result* t, int beams, int one_utt, float off, int* nw) {
+  arc_ext_word* ew = moon_ext(t, off, nw);
+  if (!(m->listen_cont > 0) || !m->n_listen || !*nw) return ew;
+  arc_result* u = moon_words(m, pcm, n, beams, one_utt, 1, NULL, NULL);
+  if (!u) {   /* the plain words stand */
+    arc_clearerr();
+    return ew;
+  }
+  int nh = 0, k = 0;
+  arc_ext_word* eh = moon_ext(u, off, &nh);
+  arc_ext_word* o = arc_at2_listen_merge(ew, *nw, eh, nh, m->listen, m->n_listen, LISTEN_SIM, &k);
+  *nw = k;
+  arc_free(eh);
+  arc_free(ew);
+  arc_result_free(u);
+  return o;
 }
 
 int arc_at2_set_hindi(arc_at2* m, int on, const arc_at2_hindi_config* c, char* err, size_t err_len) {
@@ -503,6 +573,7 @@ void arc_at2_destroy(arc_at2* m) {
   arc_at2_asr_destroy((arc_at2_asr*)m->asr);
 #endif
   arc_destroy(m->moon);
+  listen_free(m);
   arc_at2_hindi_free(m->hindi);
   arc_at2_list_free(m->list);
   arc_at2_linker_free(m->linker);
@@ -568,6 +639,10 @@ int arc_at2_set_names(arc_at2* m, const arc_name_entry* names, int n) {
   if (n < 0 || (n > 0 && !names)) FAIL_INT(ARC_E_ARG, "arc_at2_set_names: names NULL or n %d < 0", n);
   for (int i = 0; i < n; ++i)
     if (!names[i].name || !names[i].name[0]) FAIL_INT(ARC_E_ARG, "arc_at2_set_names: entry %d has no name", i);
+  if (n > 0 && !m->linker && m->asr_moon && m->listen_cont > 0) {   /* listening only */
+    listen_list(m, names, n);
+    return 0;
+  }
   if (n > 0 && !m->linker) FAIL_INT(ARC_E_STATE, "arc_at2_set_names: the names linker is not loaded (ARC_AT2_LINKER in arc_at2_config.components)");
   arc_at2_list* x = n > 0 ? arc_at2_list_new(m->linker, m->pool, names, n) : NULL;
   if (n > 0 && !x) {
@@ -576,6 +651,7 @@ int arc_at2_set_names(arc_at2* m, const arc_name_entry* names, int n) {
   }
   arc_at2_list_free(m->list);
   m->list = x;
+  if (m->asr_moon) listen_list(m, names, n);
   return 0;
 }
 
@@ -1149,9 +1225,9 @@ arc_result* arc_at2_transcribe(arc_at2* m, const float* pcm, size_t n, const arc
   if (m->asr_moon) {   /* 1step Arc Mini: Moonshine transcript (Arc's segmentation, beams from o), tags on the whole clip */
     float* H = NULL;
     int T = 0, nw = 0;
-    arc_result* t = moon_words(m, pcm, n, o ? o->beams : 0, o ? o->one_utterance : 0, m->tags ? &H : NULL, &T);
+    arc_result* t = moon_words(m, pcm, n, o ? o->beams : 0, o ? o->one_utterance : 0, 0, m->tags ? &H : NULL, &T);
     if (!t) return NULL;
-    arc_ext_word* ew = moon_ext(t, 0.0f, &nw);
+    arc_ext_word* ew = moon_final(m, pcm, n, t, o ? o->beams : 0, o ? o->one_utterance : 0, 0.0f, &nw);
     arc_result* r;
     if (m->tags) r = arc_at2_tag_words(m, H, T, ew, nw, o);
     else {
@@ -1659,10 +1735,10 @@ static void moon_utt(arc_at2_stream* s, long a, long b, int final) {
   const float* pcm = s->buf + (a - s->base);
   float* H = NULL;
   int T = 0, nw = 0;
-  arc_result* t = moon_words(s->m, pcm, (size_t)(b - a), final ? 0 : 1, 1, final && s->m->tags ? &H : NULL, &T);
+  arc_result* t = moon_words(s->m, pcm, (size_t)(b - a), final ? 0 : 1, 1, 0, final && s->m->tags ? &H : NULL, &T);
   if (!t) return;
   float off = (float)(a / 16000.0);
-  arc_ext_word* ew = moon_ext(t, off, &nw);
+  arc_ext_word* ew = final ? moon_final(s->m, pcm, (size_t)(b - a), t, 0, 1, off, &nw) : moon_ext(t, off, &nw);   /* live text stays plain */
   char* text = join_ext(ew, nw);
   if (!final) {
     if (nw) moon_emit(s, ARC_AT2_OUT_PARTIAL, ew, nw, text, NULL, NULL, 0);

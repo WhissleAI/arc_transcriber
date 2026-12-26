@@ -209,6 +209,9 @@ int arc_set_bias(arc_engine* e, const char* const* phrases, int n);
  * 1.5 for the next token of a phrase in progress, on log-softmaxed scores). A short list picked for this utterance
  * (live context) can take a stronger pull than a long standing one. Kept until changed; applies to later decodes. */
 int arc_set_bias_strength(arc_engine* e, float start_bonus, float cont_bonus);
+/* 1: a listed phrase that is begun but not finished gives its bonus back, so that only whole phrases gain (no half names).
+ * 0 (default): as before. Applies to later decodes. */
+int arc_set_bias_whole(arc_engine* e, int on);
 
 /* Shallow fusion with a token n-gram LM over the decoder's own ids (an "ARCLM1" file; format: docs/LIBARC.md#n-gram-lm).
  * A relative re-ranker: among the candidates the audio already finds plausible, each text piece is charged
@@ -665,6 +668,12 @@ arc_at2* arc_at2_create(const char* dir, int threads, char* err, size_t err_len)
 void arc_at2_destroy(arc_at2* m);
 /* The names list for linking (arc_name records), encoded once; n = 0 clears it. 0 / -1. */
 int arc_at2_set_names(arc_at2* m, const arc_name_entry* names, int n);
+/* 1step Arc Mini, experimental, medicine lists only: finished text also LISTENS for the names and aliases of
+ * arc_at2_set_names' list. A second reading favours them; a whole listed name is taken over only where the plain words
+ * sound like it. Live (unfinished) text stays plain. start / cont: the pull on a name's first token / on each next one
+ * (2 and 3 were tested); 0, 0 = off (default: output identical to before). Costs a second transcript decode per finished
+ * utterance. Works with a model that has no names linker. Kept until changed. 0 / -1. */
+int arc_at2_set_listen(arc_at2* m, float start, float cont);
 /* One utterance of 16 kHz mono float PCM: the words, tags, heads and names. opt: names (link to the list, default 1
  * when a list is set), events (frame events, default 1); NULL = defaults. NULL on failure (arc_last_error). */
 arc_result* arc_at2_transcribe(arc_at2* m, const float* pcm, size_t n, const arc_options* opt);
