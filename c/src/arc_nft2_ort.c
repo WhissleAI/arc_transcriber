@@ -157,9 +157,62 @@ static int parse_tensor(const uint8_t* p, size_t n, ext_init* t, int* is_ext) {
   return 0;
 }
 
+typedef struct {
+  uint8_t* b;
+  size_t n, cap;
+} pb_buf;
+static int pb_add(pb_buf* o, const void* p, size_t n) {
+  if (o->n + n > o->cap) {
+    size_t c = (o->n + n) * 2 + 256;
+    uint8_t* b = realloc(o->b, c);
+    if (!b) return -1;
+    o->b = b;
+    o->cap = c;
+  }
+  if (n) memcpy(o->b + o->n, p, n);
+  o->n += n;
+  return 0;
+}
+static int pb_add_bytes(pb_buf* o, int field, const void* p, size_t n) {   /* a length-delimited field */
+  uint8_t h[24];
+  size_t k = pb_put_varint(h, (uint64_t)field << 3 | 2);
+  k += pb_put_varint(h + k, n);
+  return pb_add(o, h, k) || pb_add(o, p, n);
+}
+
+/* Copies a message, with every external data location "encoder.weights" in it replaced by loc: the graph's initializers
+ * and the tensors of its nodes' attributes (exporters leave some weights in Constant nodes). */
+enum { PB_GRAPH, PB_NODE, PB_ATTR, PB_TENSOR };
+static int pb_relocate(const uint8_t* p, size_t n, int kind, int depth, const char* loc, pb_buf* o) {
+  static const char K[] = "\x0A\x08location\x12\x0F" "encoder.weights";   /* StringStringEntryProto {key, value} */
+  size_t i = 0;
+  if (depth > 16) return -1;
+  while (i < n) {
+    size_t at = i, off = 0, len = 0;
+    uint64_t key;
+    if (pb_varint(p, n, &i, &key) || pb_skip(p, n, &i, (int)(key & 7), &off, &len)) return -1;
+    int f = (key & 7) == 2 ? (int)(key >> 3) : 0, sub = -1;
+    if (kind == PB_GRAPH) sub = f == 1 ? PB_NODE : f == 5 ? PB_TENSOR : -1;
+    else if (kind == PB_NODE) sub = f == 5 ? PB_ATTR : -1;
+    else if (kind == PB_ATTR) sub = f == 5 || f == 10 ? PB_TENSOR : f == 6 || f == 11 ? PB_GRAPH : -1;
+    if (sub >= 0) {
+      pb_buf c = {0};
+      int e = pb_relocate(p + off, len, sub, depth + 1, loc, &c) || pb_add_bytes(o, f, c.b, c.n);
+      free(c.b);
+      if (e) return -1;
+    } else if (kind == PB_TENSOR && f == 13 && len == sizeof K - 1 && !memcmp(p + off, K, len)) {
+      pb_buf c = {0};
+      int e = pb_add(&c, K, 10) || pb_add_bytes(&c, 2, loc, strlen(loc)) || pb_add_bytes(o, 13, c.b, c.n);
+      free(c.b);
+      if (e) return -1;
+    } else if (pb_add(o, p + at, i - at)) return -1;
+  }
+  return 0;
+}
+
 /* model bytes -> the same model with `extra_out` appended to the graph outputs (NULL: unchanged) and the list of the
- * graph's initializers stored in encoder.weights */
-static int edit_model(const uint8_t* p, size_t n, const char* extra_out, uint8_t** out, size_t* out_n, ext_init** ext,
+ * graph's initializers stored in encoder.weights; loc (or NULL): the name that file really has, written into the model */
+static int edit_model(const uint8_t* p, size_t n, const char* extra_out, const char* loc, uint8_t** out, size_t* out_n, ext_init** ext,
                       int* n_ext) {
   size_t i = 0, g_tag = 0, g_off = 0, g_len = 0;
   int found = 0;
@@ -207,11 +260,18 @@ static int edit_model(const uint8_t* p, size_t n, const char* extra_out, uint8_t
     }
     (*ext)[(*n_ext)++] = t;
   }
+  const size_t tail = g_off + g_len;   /* what follows the graph */
+  pb_buf moved = {0};   /* the graph with the weights file's real name in it */
+  if (loc) {
+    if (pb_relocate(g, g_len, PB_GRAPH, 0, loc, &moved)) goto bad;
+    g = moved.b;
+    g_len = moved.n;
+  }
   /* GraphProto.output (12) += ValueInfoProto {name, type {tensor_type {elem_type FLOAT}}} */
   uint8_t vi[600], extra[620];
   size_t nl = extra_out ? strlen(extra_out) : 0, vl = 0, el = 0;
   if (extra_out) {
-    if (nl > 500) return -1;
+    if (nl > 500) goto bad;
     vi[vl++] = 0x0A;
     vl += pb_put_varint(vi + vl, nl);
     memcpy(vi + vl, extra_out, nl);
@@ -227,9 +287,9 @@ static int edit_model(const uint8_t* p, size_t n, const char* extra_out, uint8_t
   uint8_t lenb[16];
   size_t lb = pb_put_varint(lenb, g_len + el);
   size_t tag_len = 1;   /* field 7, wire type 2: 0x3A */
-  *out_n = g_tag + tag_len + lb + g_len + el + (n - (g_off + g_len));
+  *out_n = g_tag + tag_len + lb + g_len + el + (n - tail);
   *out = malloc(*out_n);
-  if (!*out) return -1;
+  if (!*out) goto bad;
   uint8_t* o = *out;
   memcpy(o, p, g_tag);
   o += g_tag;
@@ -240,8 +300,12 @@ static int edit_model(const uint8_t* p, size_t n, const char* extra_out, uint8_t
   o += g_len;
   memcpy(o, extra, el);
   o += el;
-  memcpy(o, p + g_off + g_len, n - (g_off + g_len));
+  memcpy(o, p + tail, n - tail);
+  free(moved.b);
   return 0;
+bad:
+  free(moved.b);
+  return -1;
 }
 
 /* ------------------------------------------------------------------ backend */
@@ -287,6 +351,26 @@ static OrtSessionOptions* session_options(int threads, const char* dir) {
   return so;
 }
 
+/* the folder and the name encoder.weights really has when a symbolic link leads to it (a Hugging Face cache folder): from
+ * 1.24 on ONNX Runtime refuses such a link. 0: no link out of the folder, nothing to do */
+static int real_weights(const char* dir, char* folder, char* name, size_t cap) {
+  char path[1200];
+  snprintf(path, sizeof path, "%s/encoder.weights", dir);
+  char *rd = realpath(dir, NULL), *rf = realpath(path, NULL), *sl = rf ? strrchr(rf, '/') : NULL;
+  int moved = 0;
+  if (rd && sl) {
+    *sl = 0;
+    moved = (strcmp(rf, rd) || strcmp(sl + 1, "encoder.weights")) && strlen(rf) + 2 < cap && strlen(sl + 1) < cap;
+    if (moved) {
+      snprintf(folder, cap, "%s", rf[0] ? rf : "/");
+      snprintf(name, cap, "%s", sl + 1);
+    }
+  }
+  free(rd);
+  free(rf);
+  return moved;
+}
+
 static OrtSession* encoder_session(arc_nft2_be* b, const char* dir, const char* file, int threads) {
   char path[1200];
   snprintf(path, sizeof path, "%s/%s", dir, file);
@@ -296,12 +380,14 @@ static OrtSession* encoder_session(arc_nft2_be* b, const char* dir, const char* 
   int n_ext = 0;
   OrtSession* s = NULL;
   OrtSessionOptions* so = NULL;
+  char folder[4200], name[4200];
+  int linked = real_weights(dir, folder, name, sizeof folder);
   if (read_all(path, &raw, &n)) return NULL;
-  if (edit_model(raw, n, b->tap ? b->tap_name : NULL, &ed, &ne, &ext, &n_ext)) {
+  if (edit_model(raw, n, b->tap ? b->tap_name : NULL, linked ? name : NULL, &ed, &ne, &ext, &n_ext)) {
     if (!arc_geterr()[0]) arc_seterr("nft2 onnx: cannot read %s", path);
     goto done;
   }
-  if (!(so = session_options(threads, dir))) goto done;
+  if (!(so = session_options(threads, linked ? folder : dir))) goto done;
   for (int i = 0; i < n_ext; ++i) {
     /* the shared OrtValue for this tensor (same name, offset and length in both graphs) */
     int k = -1;
