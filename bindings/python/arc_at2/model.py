@@ -343,6 +343,28 @@ class Model:
         if self._lib.arc_at2_set_sound_only(self._handle(), (C.c_char_p * max(1, len(hs)))(*hs), len(hs)):
             _raise("set_sound_only")
 
+    @property
+    def word_times_corrected(self) -> bool:
+        """True when the package states how late its recogniser writes words, so that word times are corrected for it.
+        False: starts from 1step Arc Full and Large are late (see docs/v2/README.md)."""
+        return hasattr(self._lib, "arc_at2_word_times") and bool(self._lib.arc_at2_word_times(self._handle()))
+
+    def word_cover(self, words, first: int, last: Optional[int] = None, *, audio_s: float = 0.0) -> tuple:
+        """(from, to) in seconds: the sound that very likely holds words[first..last] (inclusive) whole, for muting.
+        words: all words of the recording in order, as this model returned them (Word, or (text, start, end)); audio_s:
+        the length of the recording. Wider than the words' own times, and no guarantee. Raises UnsupportedError when the
+        package has no measured margins: do not mute by word times then."""
+        if not hasattr(self._lib, "arc_at2_word_cover"):
+            raise UnsupportedError("word_cover needs libarc 1.8.3", L.E_UNSUPPORTED)
+        ws = [(w.text, w.start, w.end) if hasattr(w, "text") else tuple(w) for w in words]
+        arr = (L.arc_ext_word * max(1, len(ws)))(*[L.arc_ext_word(_enc(t), -1.0 if a is None else a, -1.0 if b is None else b)
+                                                   for t, a, b in ws])
+        a, b = C.c_float(), C.c_float()
+        if self._lib.arc_at2_word_cover(self._handle(), arr, len(ws), first, first if last is None else last, audio_s,
+                                        C.byref(a), C.byref(b)):
+            _raise("word_cover")
+        return a.value, b.value
+
     # one-shot calls
     def transcribe(self, audio, *, names: bool = True, events: bool = True) -> Result:
         """one utterance of 16 kHz mono audio (a WAV path, float32 / int16 array): words with times, tags, heads, names,

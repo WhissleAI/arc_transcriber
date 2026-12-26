@@ -20,6 +20,15 @@
 #endif
 #endif
 
+/* calibration.json "word_times". A streaming recogniser writes a word some time after it is said: start_late_s is that delay.
+ * Its end is only the last written piece, so an end is at least start + len_s + len_letter_s per letter. cover_*: the
+ * margins of arc_at2_word_cover. All measured on speech with known word times. */
+typedef struct {
+  int fix, cover;       /* has a start correction / has cover margins */
+  float start_late_s, end_late_s, len_s, len_letter_s;
+  float before_s, after_s, pause_s;
+} word_times;
+
 struct arc_at2 {
   char* dir;              /* NULL: loaded from blobs only (no folder) */
   arc_pool* pool;
@@ -44,6 +53,7 @@ struct arc_at2 {
   char* model_version;
   char* min_libarc;
   arc_at2_live_params live;   /* live display defaults: built in, then calibration.json "stream" */
+  word_times wt;              /* calibration.json "word_times": all 0 without it (times as the recogniser wrote them) */
   /* 1step Arc Mini: asr/ is a Moonshine transcript model (asr/config.json format "arc-at2-asr-moonshine"), run by libarc's
    * own C (arc_create_ex ARC_TRANSCRIPT_ONLY); the tag layer reads its encoder states pooled to 80 ms (arc_encode_frames80).
    * No ONNX Runtime needed. */
@@ -59,6 +69,89 @@ struct arc_at2 {
 static void tag_err(int code) {
   if (!arc_geterr_code()) arc_seterr_code_only(code);
   if (!arc_geterr()[0]) arc_seterr("%s", arc_error_name(code));
+}
+
+/* ------------------------------------------------------------------ word times */
+static float wt_num(const arc_json* s, const char* key, float hi) {
+  float v = (float)arc_json_num(arc_json_get(s, key), 0.0);
+  return v > 0 && v <= hi ? v : 0.0f;   /* absent, negative, NaN or absurd: 0 */
+}
+
+static void load_word_times(arc_at2* m, const char* dir) {
+  const arc_json* cal = m->tags ? arc_at2_tags_calibration_json(m->tags) : NULL;
+  arc_json* own = NULL;
+  if (!m->tags && dir) {   /* the recogniser alone: read the file here */
+    char p[4096];
+    char* js = NULL;
+    size_t jn = 0;
+    snprintf(p, sizeof p, "%s/calibration.json", dir);
+    FILE* f = arc_vfs_find(p) ? NULL : fopen(p, "rb");
+    if (f) fclose(f);
+    if ((f || arc_vfs_find(p)) && !arc_read_file(p, &js, &jn)) cal = own = arc_json_parse(js, jn);
+    arc_free(js);
+    arc_clearerr();
+  }
+  const arc_json* w = cal ? arc_json_get(cal, "word_times") : NULL;
+  if (w) {
+    m->wt = (word_times){.start_late_s = wt_num(w, "start_late_s", 2), .end_late_s = wt_num(w, "end_late_s", 2),
+                         .len_s = wt_num(w, "len_s", 1), .len_letter_s = wt_num(w, "len_letter_s", 0.5f),
+                         .before_s = wt_num(w, "cover_before_s", 5), .after_s = wt_num(w, "cover_after_s", 5),
+                         .pause_s = wt_num(w, "cover_pause_s", 5)};
+    m->wt.fix = m->wt.start_late_s > 0;
+    m->wt.cover = m->wt.before_s > 0 && m->wt.after_s > 0;
+  }
+  arc_json_free(own);
+}
+
+static int letters(const char* t) {
+  int n = 0;
+  for (; *t && n < 12; ++t) {
+    unsigned char c = (unsigned char)*t;
+    n += (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c >= 0xC0;
+  }
+  return n;
+}
+
+/* The times to report for the recogniser's words: starts moved back by the known delay, ends at least as long as the
+ * word needs. Starts never go below `lo` (the start of the sound, or the end of the utterance before) or out of order;
+ * an end never passes the next word's start or `hi` (the audio so far). The model itself never reads word times. */
+static void fix_word_times(const arc_at2* m, arc_ext_word* w, int n, float lo, float hi) {
+  const word_times* t = &m->wt;
+  if (!t->fix) return;
+  for (int i = 0; i < n; ++i) {
+    w[i].start -= t->start_late_s;
+    if (w[i].start < lo) w[i].start = lo;
+    if (i && w[i].start < w[i - 1].start) w[i].start = w[i - 1].start;
+  }
+  for (int i = 0; i < n; ++i) {
+    float need = w[i].start + t->len_s + t->len_letter_s * letters(w[i].text), e = w[i].end - t->end_late_s;
+    if (e < need) e = need;
+    float top = i + 1 < n ? w[i + 1].start : hi;
+    if (e > top) e = top;
+    w[i].end = e < w[i].start ? w[i].start : e;
+  }
+}
+
+int arc_at2_word_times(const arc_at2* m) { return m && m->wt.fix; }
+
+int arc_at2_word_cover(const arc_at2* m, const arc_ext_word* w, int n, int first, int last, float audio_s, float* from, float* to) {
+  arc_clearerr();
+  if (!m || !w || !from || !to || first < 0 || last < first || last >= n)
+    FAIL_INT(ARC_E_ARG, "arc_at2_word_cover: NULL argument or words %d..%d of %d", first, last, n);
+  if (!m->wt.cover) FAIL_INT(ARC_E_UNSUPPORTED, "arc_at2_word_cover: this model package has no measured margins (calibration.json word_times)");
+  if (!(w[first].start >= 0) || !(w[last].end >= w[last].start)) FAIL_INT(ARC_E_ARG, "arc_at2_word_cover: the words have no times");
+  const word_times* t = &m->wt;
+  float s = w[first].start, e = w[last].end;
+  /* into the pause before and after (at most pause_s), and always the margin */
+  float a = first > 0 ? w[first - 1].end : 0.0f, b = last + 1 < n ? w[last + 1].start : audio_s > 0 ? audio_s : e + t->pause_s;
+  if (a < s - t->pause_s) a = s - t->pause_s;
+  if (b > e + t->pause_s) b = e + t->pause_s;
+  if (a > s - t->before_s) a = s - t->before_s;
+  if (b < e + t->after_s) b = e + t->after_s;
+  if (audio_s > 0 && b > audio_s) b = audio_s;
+  *from = a < 0 ? 0 : a;
+  *to = b > *from ? b : *from;
+  return 0;
 }
 
 const char* arc_error_name(int code) {
@@ -460,6 +553,7 @@ static arc_at2* open_impl(const char* dir, const arc_at2_config* c) {
     }
     arc_at2_tags_set_abstain(m->tags, c->abstain > 0);
   }
+  if (c->calibration >= 0) load_word_times(m, dir);
   arc_at2_live_defaults(&m->live);
   if (m->tags) arc_at2_live_from_json(arc_at2_tags_calibration_json(m->tags), &m->live);
   return m;
@@ -689,6 +783,7 @@ typedef struct {
   float edge;               /* live edge (audio s) */
   unsigned char* stable;    /* out: per word (malloc'd), n */
   int n;
+  const arc_at2_word* raw;  /* the recogniser's own times: the policy counts from when a word was written */
 } live_ctx;
 
 /* utterance-label slots of the display: the chips a live view shows */
@@ -710,7 +805,7 @@ static void live_apply(live_ctx* lc, const arc_at2_tags* tg, arc_at2_decoded* d,
   arc_free(lc->stable);
   lc->stable = arc_calloc((size_t)W + 1);
   lc->n = W;
-  for (int w = 0; w < W; ++w) text[w] = ws[w].text, end[w] = ws[w].end, cand[w] = (arc_at2_live_cand){-1, 0, 0.0f};
+  for (int w = 0; w < W; ++w) text[w] = ws[w].text, end[w] = lc->raw ? lc->raw[w].end : ws[w].end, cand[w] = (arc_at2_live_cand){-1, 0, 0.0f};
   for (int k = 0; k < nsh; ++k) {
     int h = arc_at2_tags_head_index(tg, SPAN_HEADS[k]);
     if (h < 0 || !d->p[h]) continue;
@@ -770,7 +865,7 @@ static void live_apply(live_ctx* lc, const arc_at2_tags* tg, arc_at2_decoded* d,
   d->spans = sp;
   d->n_spans = ns;
   /* utterance labels */
-  float last = nw ? ws[nw - 1].end : 0.0f;
+  float last = !nw ? 0.0f : lc->raw ? lc->raw[nw - 1].end : ws[nw - 1].end;
   for (int k = 0; k < (int)(sizeof LIVE_UTT / sizeof *LIVE_UTT); ++k) {
     int h = arc_at2_tags_head_index(tg, LIVE_UTT[k]);
     if (h < 0 || !d->p[h]) continue;
@@ -1186,12 +1281,13 @@ arc_result* arc_at2_transcribe(arc_at2* m, const float* pcm, size_t n, const arc
   }
   arc_ext_word* ew = arc_malloc(sizeof(arc_ext_word) * (size_t)(h->n_words + 1));
   for (int i = 0; i < h->n_words; ++i) ew[i] = (arc_ext_word){h->words[i].text, h->words[i].start, h->words[i].end};
+  fix_word_times(m, ew, h->n_words, 0.0f, (float)n / 16000.0f);
   /* the tag layer sees the frames covering the clip (the offline length), not the tail padding */
   arc_result* r;
   if (m->tags) r = tag_words(m, h->H, h->E, h->T_audio < h->T ? h->T_audio : h->T, ew, h->n_words, o);
   else {
     wtime* ws = arc_malloc(sizeof(wtime) * (size_t)(h->n_words + 1));
-    for (int i = 0; i < h->n_words; ++i) ws[i] = (wtime){h->words[i].text, h->words[i].start, h->words[i].end};
+    for (int i = 0; i < h->n_words; ++i) ws[i] = (wtime){ew[i].text, ew[i].start, ew[i].end};
     r = words_only(ws, h->n_words, h->text ? h->text : "", 0.0f, (float)n / 16000.0f, arc_time_ms());
     arc_free(ws);
   }
@@ -1305,6 +1401,7 @@ struct arc_at2_stream {
   /* the live display policy (NULL: raw_partial_tags) */
   arc_at2_live* live;
   live_ctx lc;
+  float last_end;       /* the last reported end of the utterance before (corrected word times stay in order) */
   /* 1step Arc Mini (Moonshine ASR): utterances from Arc's energy segmenter (as arc_transcribe), each decoded and tagged
    * when it closes (FINAL); PARTIAL = a greedy decode of the open utterance every live_every_s */
   int moon;
@@ -1407,9 +1504,10 @@ static void uw_get(arc_at2_stream* s, uwords* u) {
   u->ew = arc_malloc(sizeof(arc_ext_word) * (size_t)(u->n + 1));
   u->wt = arc_malloc(sizeof(wtime) * (size_t)(u->n + 1));
   size_t l = 1;
+  for (int i = 0; i < u->n; ++i) u->ew[i] = (arc_ext_word){u->w[i].text, u->w[i].start, u->w[i].end};
+  fix_word_times(s->m, u->ew, u->n, s->last_end, (float)arc_at2_asr_stream_audio_s(s->as));
   for (int i = 0; i < u->n; ++i) {
-    u->ew[i] = (arc_ext_word){u->w[i].text, u->w[i].start, u->w[i].end};
-    u->wt[i] = (wtime){u->w[i].text, u->w[i].start, u->w[i].end};
+    u->wt[i] = (wtime){u->ew[i].text, u->ew[i].start, u->ew[i].end};
     l += strlen(u->w[i].text) + 1;
   }
   u->text = arc_malloc(l);
@@ -1446,6 +1544,7 @@ static arc_result* tag_open(arc_at2_stream* s, const uwords* u, int hb, int disp
   live_ctx* lc = NULL;
   if (display && s->live) {
     s->lc.L = s->live;
+    s->lc.raw = u->w;
     s->lc.edge = (float)arc_at2_asr_stream_audio_s(s->as);
     lc = &s->lc;
   }
@@ -1457,7 +1556,7 @@ static void emit(arc_at2_stream* s, int kind, const uwords* u, const arc_result*
   arc_at2_stream_out o = {.kind = kind, .id = s->utt, .text = u->text, .words = u->ew, .n_words = u->n, .r = r,
                           .hindi = hi, .hindi_stable = st, .audio_s = (float)arc_at2_asr_stream_audio_s(s->as), .ms = ms,
                           .stable = kind == ARC_AT2_OUT_TAGS ? s->stab : NULL};
-  if (u->n) o.start = u->w[0].start, o.end = u->w[u->n - 1].end;
+  if (u->n) o.start = u->ew[0].start, o.end = u->ew[u->n - 1].end;
   s->c.on_output(&o, s->c.user);
 }
 
@@ -1477,6 +1576,7 @@ static void finalize(arc_at2_stream* s) {
     const char* hi = r ? arc_utt_hindi(r, 0) : NULL;
     emit(s, ARC_AT2_OUT_FINAL, &u, r, hi, hi, ms);
     arc_result_free(r);
+    s->last_end = u.ew[u.n - 1].end;
     s->utt++;
   }
   uw_free(&u);

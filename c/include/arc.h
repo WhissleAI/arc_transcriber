@@ -675,6 +675,18 @@ arc_result* arc_at2_tag_text(arc_at2* m, const char* text, const arc_options* op
  * speaker-change heads run without that branch and are weaker; arc_at2_transcribe and streams use it. (1.8.0) */
 arc_result* arc_at2_tag_words(arc_at2* m, const float* H, int T, const arc_ext_word* words, int n, const arc_options* opt);
 
+/* Word times (1.8.3). A streaming recogniser writes a word some time after it is said, so without a correction the starts
+ * of 1step Arc Full and Large are late (docs/v2/README.md has the measured figures). A package whose calibration.json
+ * has a "word_times" section gets its times corrected in results and streams; a package without it keeps them as they
+ * were. Tags, names and Hindi do not depend on word times. arc_at2_word_times: 1 when the times are corrected. */
+int arc_at2_word_times(const arc_at2* m);
+/* The stretch of sound [*from, *to] (s) that very likely holds words first..last (inclusive) whole, for muting: wider
+ * than the words' own times, on into the pauses around them, by margins measured for this model. words: ALL n words of
+ * the recording in order, with the times this model reported; audio_s: its length (<= 0: unknown). It can cut into the
+ * words next to it, and it is no guarantee: some words are still not covered whole. 0; -1 on a bad argument
+ * (ARC_E_ARG) or when the package has no measured margins (ARC_E_UNSUPPORTED): then do not mute by word times. */
+int arc_at2_word_cover(const arc_at2* m, const arc_ext_word* words, int n, int first, int last, float audio_s, float* from, float* to);
+
 /* One v2 head's read-out for an utterance (heads and labels: docs/v2/tags.md). */
 typedef struct {
   const char* head;     /* "ent", "intent2", "emo", "events", ... */

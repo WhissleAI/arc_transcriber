@@ -110,6 +110,8 @@ and linked names without running Arc's own recogniser.
 - **Not a redaction or moderation tool.** Private details and safety labels miss too much on real speech. Keep a person in
   the loop.
 - **Not an alarm detector.** Several sound events are off by default because they fire too often.
+- **Word times are approximate**, and late by about half a second in the published packages of Full and Large. Do not mute or cut
+  audio by them: see [How exact are word times?](docs/v2/README.md#how-exact-are-word-times)
 - **Check names and numbers** before acting on them. A names list helps.
 - **One live stream per loaded model.** Open one model per stream and plan memory for each: about 0.4 GB for Full.
 

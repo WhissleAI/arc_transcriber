@@ -56,6 +56,8 @@ Always initialise the struct with `arc_at2_config_default`. Fields may be added 
 
 | call | needs | |
 |---|---|---|
+| `int arc_at2_word_times(const arc_at2* m)` | | 1: word times are corrected for the recogniser's delay (`word_times` in `calibration.json`); 0: as the recogniser wrote them, late for 1step Arc Full and Large (1.8.3) |
+| `int arc_at2_word_cover(const arc_at2* m, const arc_ext_word* words, int n, int first, int last, float audio_s, float* from, float* to)` | | the sound to mute so that words first to last are very likely hidden whole; -1 without measured margins (1.8.3) |
 | `int arc_at2_set_names(arc_at2* m, const arc_name_entry* names, int n)` | linker | the names list (`name`, `kind`, `group`, `aliases`), encoded once; n = 0 clears it. On failure the old list stays. |
 | `arc_result* arc_at2_transcribe(arc_at2* m, const float* pcm, size_t n, const arc_options* opt)` | ASR | one utterance of 16 kHz mono float. Words with times, and with `tags`: spans, heads, names, events, Hindi. `opt`: `names` (default 1 when a list is set) and `events` (default 1); NULL = defaults. Long audio: use a stream. |
 | `arc_result* arc_at2_tag_text(arc_at2* m, const char* text, const arc_options* opt)` | tags | typed text, split on spaces (no times, no frame heads) |
