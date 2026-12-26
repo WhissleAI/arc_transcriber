@@ -776,6 +776,9 @@ char* arc_at2_hindi_restore(const arc_at2_hindi* h, const int* ids, int n, const
 /* The utterance in Hindi, filled at the utterance's end by an engine with a Hindi model configured, else NULL. Valid
  * until arc_result_free. (A function rather than an arc_utt field, so the ABI stays 2.) */
 const char* arc_utt_hindi(const arc_result* r, int i);
+/* Why arc_utt_hindi is NULL although Hindi is on: "numbers_differ" (the Hindi did not have the numbers of the English),
+ * "too_many_numbers" (more than four in a stretch that cannot be cut); NULL otherwise. Valid until arc_result_free. */
+const char* arc_utt_hindi_why(const arc_result* r, int i);
 
 /* Opt-in extras of an arc_at2 engine (all off by default).
  * arc_at2_set_hindi: on = load <v2 dir>/hindi (c: NULL = arc_at2_hindi_config_default) and translate every final

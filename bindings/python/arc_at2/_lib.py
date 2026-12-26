@@ -221,6 +221,8 @@ def _declare(L):
     f("arc_result_free", None, R)
     f("arc_utt_heads", i, R, i, C.POINTER(C.POINTER(arc_head)))
     f("arc_utt_hindi", cp, R, i)
+    if hasattr(L, "arc_utt_hindi_why"):   # libarc 1.8.4
+        f("arc_utt_hindi_why", cp, R, i)
     f("arc_at2_stream_open", vp, vp, C.POINTER(arc_at2_stream_config))
     if hasattr(L, "arc_at2_set_sound_only"):   # libarc 1.8.3
         f("arc_at2_set_sound_only", i, vp, c_char_pp, i)

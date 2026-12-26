@@ -36,7 +36,7 @@ arc_at2_destroy(m);
 | `threads` | 4 | libarc's pool and ONNX Runtime intra-op threads (0 = 4) |
 | `lookahead` | NULL | `"70,1"` (160 ms ASR chunks), `"70,6"` (560 ms) or, in 1step Arc Full, `"70,13"` (1.12 s). 1step Arc Mini ignores it. NULL = `asr/config.json`'s default. Streams use `"70,6"` unless this or the stream config names one. |
 | `hindi_beam` | 0 (= 4) | Hindi beam width; 1 = greedy |
-| `hindi_num_placeholders` | -1 (on) | spoken numbers kept exact through Hindi (0 off, 1 on) |
+| `hindi_num_placeholders` | -1 (on) | numbers kept digit for digit through Hindi (0 off, 1 on) |
 | `load` | `ARC_AT2_LOAD_MMAP` | `_READ` reads libarc's weight files (`tags/`, the linker) into memory at open instead of mapping them. ONNX Runtime loads the ASR and Hindi graphs its own way in both modes. |
 | `blobs`, `n_blobs` | NULL, 0 | files served from memory: `{path relative to the folder, data, size}`, for example `"tags/tags.safetensors"`. Weights are used in place, so the buffers must stay valid until `arc_at2_destroy`. `dir` may be NULL when every file needed is a blob. ASR and Hindi cannot come from blobs (`ARC_E_UNSUPPORTED`). |
 
@@ -67,6 +67,7 @@ Always initialise the struct with `arc_at2_config_default`. Fields may be added 
 | `void arc_result_free(arc_result* r)` | | |
 | `int arc_utt_heads(const arc_result* r, int i, const arc_head** heads)` | | the reported heads of utterance i: `head`, `kind`, `n`, `labels`, `rows`, `p [rows, n]`, `label` / `label_p` (cls) |
 | `const char* arc_utt_hindi(const arc_result* r, int i)` | | the Hindi line, or NULL |
+| `const char* arc_utt_hindi_why(const arc_result* r, int i)` | | why there is no Hindi although it is on: `"numbers_differ"` or `"too_many_numbers"`; else NULL. From 1.8.4. |
 | `int arc_at2_set_hindi(arc_at2* m, int on, const arc_at2_hindi_config* c, char* err, size_t err_len)` | tags | loads (or unloads) Hindi after open. `c` NULL = the open config's precision and beam. |
 | `int arc_at2_set_lookahead(arc_at2* m, const char* la)` | | reopens the ASR at the next audio call |
 | `void arc_at2_keep_trunk(arc_at2* m, int on)` / `int arc_utt_trunk(...)` | tags | the tag trunk's output rows in each result (Hindi research, probes) |

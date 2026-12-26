@@ -680,6 +680,11 @@ arc_at2_linker* arc_at2_linker_load(const char* dir, const char* file) {
   l->d_bag = (int)l->bag->shape[1] * (l->bag->dtype == ARC_U8 ? 2 : 1);
   arc_weights* w = l->w;
   if ((l->bag->dtype == ARC_I8 || l->bag->dtype == ARC_U8) && (!(l->bag_s = arc_weights_f32(w, "names.bag.scale", N_BUCKETS)) || !finite_all(l->bag_s, N_BUCKETS, path, "names.bag.scale"))) goto fail;
+  for (int i = 0; l->bag_s && i < N_BUCKETS; ++i)
+    if (l->bag_s[i] <= 0) {
+      arc_seterr("%s: names.bag.scale holds a value of zero or below", path);
+      goto fail;
+    }
   int64_t sh[8];
   if (arc_weights_shape(w, "kind_emb.weight", sh) != 2 || sh[0] != NK) {
     arc_seterr("%s: kind_emb.weight", path);

@@ -82,6 +82,10 @@ typedef struct {
   const unsigned char* shown; /* per head: 0 = abstain / hidden (cls, soft), else 1; NULL: all shown */
   const float* word_p;        /* per word: the calibrated p of its tag, -1: no tag; NULL: none */
   int n_word_p;
+  const char* hindi_why;      /* why there is no Hindi (arc_utt_hindi_why), or NULL */
+  const int* hindi_num;       /* the numbers in the Hindi: byte ranges [a, b) */
+  int n_hindi_num;
+  int hindi_open;             /* > 0: from byte hindi_open - 1 on, the Hindi hangs on a number that is still being said */
 } arc_utt_heads_b;
 
 typedef struct {

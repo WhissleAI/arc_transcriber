@@ -177,7 +177,7 @@ The list is encoded once, so changing it costs one `set_names`. Lists of 10,000 
 ### 4. Add Hindi
 
 Add `"hindi"` (or `hindi=True`) to get a Hindi line per final utterance. It reads the tag trunk, so it needs
-`tags`. Spoken numbers are kept exact by default (`hindi_numbers`). `hindi_beam=1` is greedy and faster.
+`tags`. Numbers are kept digit for digit by default (`hindi_numbers`, see below). `hindi_beam=1` is greedy and faster.
 
 ```python
 m = arc_at2.Model(MODEL, components=["asr", "tags", "hindi"], hindi_beam=1)
@@ -197,6 +197,19 @@ m = arc_at2.Model(MODEL, components=["tags", "hindi"])
 print(m.tag_text("I will call you at five").utterance.hindi)
 ```
 
+**Numbers.** From libarc 1.8.4 every number of the English, written or spoken, is put into the Hindi digit for digit, and the
+numbers of both lines are compared at the end. If they do not agree, there is no Hindi for that sentence, and `hindi_why` (C:
+`arc_utt_hindi_why`) is `"numbers_differ"`, or `"too_many_numbers"` for more than four numbers in a stretch that cannot be cut. Show
+the English then:
+
+```python
+u = m.tag_text("My number is 555-015-2601.").utterance
+show(u.hindi if u.hindi else u.text)     # u.hindi_why says why there is none
+```
+
+Digits that were said one by one come back as digits, with a comma where the speaker paused: "five five five, oh one five" is
+"555, 015". The order of separate numbers is not checked: Hindi often turns "3 boxes for 40 dollars" round.
+
 #### Live Hindi
 
 `hindi="live"` gives Hindi that grows while someone is speaking (1step Arc Large; 1step Arc Mini from libarc 1.8.3):
@@ -215,6 +228,7 @@ In C, set `.hindi = ARC_AT2_HINDI_LIVE` and read `hindi` and `hindi_stable` of t
 
 - `hindi_stable` is the beginning on which two translations in a row agreed. It never changes until the final. The final line is a
   new, better translation, and may word that part differently.
+- A number that is still being said, or was only partly translated, is never in `hindi_stable`.
 - The final line is the same as with `hindi="final"`.
 - 1step Arc Mini translates only when the words have changed, and at most once a second within an utterance. The words come first: each `live` record
   follows the `partial` record with the same words.

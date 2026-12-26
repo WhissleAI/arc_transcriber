@@ -16,6 +16,14 @@ Library versions of the C runtime in `c/` (`ARC_VERSION`). The ABI has been 2 th
 - New: `tags/linker_q4.safetensors`, a names linker with a 4-bit name table (28 MB), as an optional file. Older libraries ignore it.
 - Changed: with the default components, a names linker that cannot be read no longer stops the model from opening. The model works as
   if the file were absent, and `arc_at2_set_names` fails with the reason. Asked for by name (`ARC_AT2_LINKER`), it is still an error.
+- **Fixed: wrong numbers in the Hindi line.** Phone numbers, card numbers, ticket numbers, amounts and years could come out with
+  digits changed, dropped or added. Every number of the English is now put into the Hindi digit for digit, whether it was written
+  ("555-015-2601") or said ("double five five", "oh"), and a last check compares the numbers of both lines, both ways. **If they do
+  not agree, that sentence has no Hindi**, and `arc_utt_hindi_why` (Python: `utterance.hindi_why`) says why. So an app must be ready for a
+  sentence without Hindi. Live Hindi follows the same rule and never marks part of a number as stable. Sentences without a number
+  come out exactly as in 1.8.3. The order of separate numbers is not checked, because Hindi often turns it round.
+- Changed: a names linker file with a scale of 0 or less is refused. An unreadable link in a model folder is reported as "is there
+  but cannot be opened" instead of as missing.
 - Experimental, off by default: `arc_at2_set_listen` (Python: `Model.set_listen`), 1step Arc Mini only, for medicine lists. Finished
   utterances are read a second time with the list in mind; finds are links beside the unchanged transcript.
 

@@ -77,7 +77,7 @@ triggered it.
 | class | fields |
 |---|---|
 | `Result` | `utterances`, `names`, `events`, `audio_s`, `wall_ms`; `.utterance` (the first), `.text` |
-| `Utterance` | `text`, `start`, `end`, `words`, `tags`, `intent` (`Label` or None), `act`, `heads` (`{name: Head}`), `hindi` |
+| `Utterance` | `text`, `start`, `end`, `words`, `tags`, `intent` (`Label` or None), `act`, `heads` (`{name: Head}`), `hindi`, `hindi_why` (why there is no Hindi although it is on: `"numbers_differ"`, `"too_many_numbers"`) |
 | `Word` | `text`, `start`, `end` (None for typed text), `tag`, `tag_begin` |
 | `Span` | `tag`, `word_begin`, `word_end`, `text` |
 | `Head` | `name`, `kind`, `labels`, `p` (numpy, shape (rows, labels)), `label`, `label_p`; `.top(k, row=0)` |

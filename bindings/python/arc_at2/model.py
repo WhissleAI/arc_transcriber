@@ -170,9 +170,10 @@ def _result(lib, rp, typed=False) -> Result:
             p = np.ctypeslib.as_array(h.p, shape=(h.rows * h.n,)).reshape(h.rows, h.n).copy() if h.rows and h.n else np.zeros((0, h.n), np.float32)
             heads[_s(h.head)] = Head(_s(h.head), _s(h.kind), labels, p, _s(h.label), float(h.label_p))
         hindi = _s(lib.arc_utt_hindi(rp, i))
+        why = _s(lib.arc_utt_hindi_why(rp, i)) if hasattr(lib, "arc_utt_hindi_why") else None
         utts.append(Utterance(_s(u.text) or "", float(u.start), float(u.end), words, tags,
                               Label(_s(u.intent.label), float(u.intent.p)) if u.intent.label else None,
-                              Label(_s(u.act.label), float(u.act.p)) if u.act.label else None, heads, hindi))
+                              Label(_s(u.act.label), float(u.act.p)) if u.act.label else None, heads, hindi, why))
     names = []
     for i in range(r.n_names):
         x = r.names[i]
