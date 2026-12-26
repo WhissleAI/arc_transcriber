@@ -21,6 +21,14 @@ WAV = ROOT / "examples" / "example_synth.wav"
 HEADS = ("events", "ast", "emo", "ta_styles", "chg")
 
 
+def link(src, dst):
+    """a hard link where possible: ONNX Runtime 1.32 refuses weights that a symbolic link takes out of the model folder"""
+    try:
+        os.link(src, dst)
+    except OSError:
+        dst.symlink_to(src)
+
+
 def variant(tmp, asr=None, tags=None, edit=None):
     """a copy of the bundle by links, with other asr/ or tags/ folders, or one JSON file edited"""
     d = tmp / "m"
@@ -32,7 +40,7 @@ def variant(tmp, asr=None, tags=None, edit=None):
     for part, src in (("asr", asr or MODEL), ("tags", tags or MODEL)):
         (d / part).mkdir()
         for f in (pathlib.Path(src) / part).iterdir():
-            (d / part / f.name).symlink_to(f.resolve())
+            link(f.resolve(), d / part / f.name)
     if edit:
         rel, fn = edit
         j = json.loads((d / rel).read_text())

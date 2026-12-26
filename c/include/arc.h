@@ -30,7 +30,7 @@ extern "C" {
  * counts); new functions alone do not change it. A binding generated from this header should compare it with
  * arc_abi_version() of the library it loads. ARC_VERSION is for people (logs). */
 #define ARC_ABI_VERSION 2
-#define ARC_VERSION "1.8.2"
+#define ARC_VERSION "1.8.3"
 int arc_abi_version(void);
 const char* arc_version(void);
 
@@ -675,6 +675,20 @@ arc_result* arc_at2_tag_text(arc_at2* m, const char* text, const arc_options* op
  * speaker-change heads run without that branch and are weaker; arc_at2_transcribe and streams use it. (1.8.0) */
 arc_result* arc_at2_tag_words(arc_at2* m, const float* H, int T, const arc_ext_word* words, int n, const arc_options* opt);
 
+/* Word times (1.8.3). A streaming recogniser writes a word some time after it is said, so without a correction the starts
+ * of 1step Arc Full and Large are late (docs/v2/README.md has the measured figures). A package whose calibration.json
+ * has a "word_times" section gets its times corrected in results and streams; a package without it keeps them as they
+ * were. The delay depends on the lookahead: one
+ * the package has no values for is left as it is. Tags, names and Hindi do not depend on word times. arc_at2_word_times:
+ * 1 when the times are corrected with the lookahead in use. */
+int arc_at2_word_times(const arc_at2* m);
+/* The stretch of sound [*from, *to] (s) that very likely holds words first..last (inclusive) whole, for muting: wider
+ * than the words' own times, on into the pauses around them, by margins measured for this model. words: ALL n words of
+ * the recording in order, with the times this model reported; audio_s: its length (<= 0: unknown). It can cut into the
+ * words next to it, and it is no guarantee: some words are still not covered whole. 0; -1 on a bad argument
+ * (ARC_E_ARG) or when the package has no measured margins (ARC_E_UNSUPPORTED): then do not mute by word times. */
+int arc_at2_word_cover(const arc_at2* m, const arc_ext_word* words, int n, int first, int last, float audio_s, float* from, float* to);
+
 /* One v2 head's read-out for an utterance (heads and labels: docs/v2/tags.md). */
 typedef struct {
   const char* head;     /* "ent", "intent2", "emo", "events", ... */
@@ -749,6 +763,17 @@ const char* arc_utt_hindi(const arc_result* r, int i);
  * arc_at2_keep_trunk: keep the tag trunk's output rows in each result (arc_utt_trunk). */
 int arc_at2_set_hindi(arc_at2* m, int on, const arc_at2_hindi_config* c, char* err, size_t err_len);
 void arc_at2_keep_trunk(arc_at2* m, int on);
+/* Heads that are read from the sound alone. By default the tag layer reads every head from the sound and the heard words together; for the
+ * heads named here a second pass of the tag layer runs without the words (the encoder is not run again) and its answer replaces the first
+ * one. heads NULL or n 0: off (the default), no second pass. Only utterances that have both sound and words are affected. 0, or -1 with
+ * ARC_E_ARG for an unknown head or one that belongs to words. Not while a stream is open. */
+int arc_at2_set_sound_only(arc_at2* m, const char* const* heads, int n);
+
+/* Seconds of voiced sound in 16 kHz mono audio: 20 ms steps within 30 dB of the clip's loud level (95th percentile), above -55 dBFS and
+ * repeating at a pitch of 60 to 400 Hz. Silence and steady noise give 0; mains hum, singing and instruments can count as voiced, so use it
+ * together with "words were heard". marks (may be NULL): one byte per step, n / 320 of them. No model is needed. -1: out of memory. */
+float arc_voiced_seconds(const float* pcm, size_t n, unsigned char* marks);
+
 /* The tag layer's word-channel pieces of words (each word tokenised alone), for a Hindi head run in the
  * host; *pieces / *piece_word malloc'd (arc_free_ints). Returns the piece count, -1 on error. */
 int arc_at2_word_pieces(arc_at2* m, const char* const* words, int nw, int** pieces, int** piece_word, int* n_words);
@@ -791,7 +816,8 @@ int arc_utt_trunk(const arc_result* r, int i, const float** rows, int* T, int* W
  *
  * Records: PARTIAL (the open utterance's words so far; RNNT words are not revised, only the last word can still grow),
  * LIVE (every live_every_s of audio while an utterance is open, when hindi = LIVE or live_tags: provisional tags on the
- * words so far and, hindi = LIVE, a greedy re-translation with a local-agreement-2 stable prefix), FINAL (the
+ * words so far and, hindi = LIVE, a greedy re-translation with a local-agreement-2 stable prefix; 1step Arc Mini sends LIVE
+ * for hindi = LIVE only, right after a PARTIAL whose words changed, at most once a second within an utterance), FINAL (the
  * utterance's arc_result: words with times, tags, heads, names, and arc_utt_hindi), TAGS (tags_every_ms: the tag layer and
  * linker on the open utterance's words and streamed frames so far, with per-word stability; the heads stay tentative
  * until the FINAL, which is computed as before). Times are stream seconds.

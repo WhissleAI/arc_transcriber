@@ -29,6 +29,16 @@ def libarc_version() -> str:
     return lib().arc_version().decode()
 
 
+def voiced_seconds(audio) -> float:
+    """seconds of voiced sound in 16 kHz mono audio (no model; silence and noise give 0; needs libarc 1.8.3)"""
+    from ._lib import lib, c_float_p, E_UNSUPPORTED
+    from .model import _audio
+    if not hasattr(lib(), "arc_voiced_seconds"):
+        raise UnsupportedError("voiced_seconds needs libarc 1.8.3", E_UNSUPPORTED)
+    a = _audio(audio)
+    return float(lib().arc_voiced_seconds(a.ctypes.data_as(c_float_p), a.size, None))
+
+
 def backend() -> str:
     """the ONNX Runtime libarc was built with ("onnxruntime 1.23.2"), or "none" (text tagging only)"""
     from ._lib import lib
@@ -37,4 +47,4 @@ def backend() -> str:
 
 __all__ = ["Model", "Stream", "Result", "Utterance", "Word", "Span", "Label", "Head", "Name", "Event", "StreamEvent",
            "HeadInfo", "ModelInfo", "ArcError", "ArgumentError", "ModelError", "VersionError", "UnsupportedError",
-           "StateError", "read_wav", "resolve_model", "libarc_version", "backend", "SAMPLE_RATE", "MIN_LIBARC"]
+           "StateError", "read_wav", "resolve_model", "libarc_version", "voiced_seconds", "backend", "SAMPLE_RATE", "MIN_LIBARC"]

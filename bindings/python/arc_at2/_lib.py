@@ -218,6 +218,12 @@ def _declare(L):
     f("arc_utt_heads", i, R, i, C.POINTER(C.POINTER(arc_head)))
     f("arc_utt_hindi", cp, R, i)
     f("arc_at2_stream_open", vp, vp, C.POINTER(arc_at2_stream_config))
+    if hasattr(L, "arc_at2_set_sound_only"):   # libarc 1.8.3
+        f("arc_at2_set_sound_only", i, vp, c_char_pp, i)
+        f("arc_voiced_seconds", C.c_float, c_float_p, C.c_size_t, C.c_void_p)
+    if hasattr(L, "arc_at2_word_cover"):   # libarc 1.8.3
+        f("arc_at2_word_times", i, vp)
+        f("arc_at2_word_cover", i, vp, C.POINTER(arc_ext_word), i, i, i, C.c_float, c_float_p, c_float_p)
     f("arc_at2_stream_push", i, vp, c_float_p, sz)
     f("arc_at2_stream_end_turn", i, vp)
     f("arc_at2_stream_finish", i, vp)

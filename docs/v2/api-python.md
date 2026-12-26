@@ -41,6 +41,8 @@ arc_at2.Model(model, *, components=None, heads=None, hindi=False, threads=4, loo
 | `transcribe(audio, *, names=True, events=True)` | `Result` | one utterance. `audio` is a WAV path, a float32 or int16 array, or (n, channels); 16 kHz. |
 | `tag_text(text, *, names=True)` | `Result` | typed text (no times) |
 | `tag_words(words, *, names=True)` | `Result` | another recogniser's words: strings, or `(text, start, end)` |
+| `word_times_corrected` (property) | | True when the package states its recogniser's delay, so that word times are corrected (1.8.3) |
+| `word_cover(words, first, last=None, *, audio_s=0.0)` | | `(from, to)` in seconds: the sound to mute so that words first to last are very likely hidden whole. `words`: all words of the recording, in order. No guarantee; `UnsupportedError` without measured margins (1.8.3) |
 | `set_names(names)` | | entries: `"Name"`, `(name, kind[, aliases])`, or `{"name", "kind", "group", "aliases"}`. `[]` clears the list. |
 | `set_lookahead(la)` | | |
 | `stream(**options)` | `Stream` | see below |
@@ -65,7 +67,7 @@ with m.stream(lookahead="70,6", endpoint_ms=0, max_utt_s=0, hindi="off", hindi_b
 
 `0` means the C default (`endpoint_ms` 640, `max_utt_s` 25, `live_every_s` 1.0, `tags_every_ms` auto). `hindi` is
 `"off"`, `"final"` or `"live"`, and needs a model loaded with Hindi. One stream per model: a second `stream()`, or
-`transcribe` while it is open, raises `StateError`. An exception raised in `on_event` is re-raised by the call that
+`transcribe` while it is open, raises `StateError`. See [live Hindi](README.md#live-hindi) for `hindi="live"`. An exception raised in `on_event` is re-raised by the call that
 triggered it.
 
 ## Results (dataclasses, all with `to_dict()`)

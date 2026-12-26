@@ -3,6 +3,29 @@
 Library versions of the C runtime in `c/` (`ARC_VERSION`). The ABI has been 2 throughout. Model versions are listed on the
 [model page](https://huggingface.co/WhissleAI/arc-transcriber).
 
+## 1.8.3 (candidate, not released)
+
+- New: `arc_at2_set_sound_only` (Python: `Model.set_sound_only`). The named heads are read from the sound alone, by a second pass of
+  the tag layer without the words. Off by default; when off, results are identical to 1.8.2.
+- New: `arc_voiced_seconds` (Python: `arc_at2.voiced_seconds`), seconds of voiced sound in a clip, without a model. On silence and
+  noise the voice heads give confident answers; use this to wait for enough speech before showing them.
+
+- New: live Hindi for 1step Arc Mini. `hindi = ARC_AT2_HINDI_LIVE` (Python: `stream(hindi="live")`) now sends `LIVE` records with
+  `hindi` and `hindi_stable` while someone is speaking. Before, Mini gave Hindi only on finals. With Hindi off or on finals only,
+  results are identical to 1.8.2.
+
+- **Changed, for packages that ask for it:** word times of 1step Arc Full and Large. Their recogniser writes a word about 0.4 to 0.5 s after
+  it is said, and word times carried that delay. A package can now state the delay, per lookahead (`word_times` in `calibration.json`); libarc then
+  moves starts back and gives each word a length that fits it, in results, streams, tags and linked names. **If your app already
+  subtracts a delay, stop doing so when `arc_at2_word_times(m)` returns 1** (Python: `Model.word_times_corrected`). Packages
+  without the section, which is all published ones so far, keep their times. Words, tags and scores do not change.
+- New: `arc_at2_word_cover` (Python: `Model.word_cover`), the stretch of sound to mute so that a word is very likely hidden whole. It needs
+  margins measured for the package and fails without them. How exact word times are: `docs/v2/README.md`.
+
+- Fixed: a damaged names linker file could make the library read outside its memory (1.8.0 to 1.8.2). It took a
+  `tags/linker.safetensors` with values that are not numbers, and a names list. Such a file is now refused: at opening, or by
+  `arc_at2_set_names` if the damage is in the large name table. Intact files are not affected; their results are the same.
+
 ## 1.8.2 (2026-12-24)
 
 - Text handling no longer depends on the system locale: under a UTF-8 locale, words with accented or other non-ASCII letters could
