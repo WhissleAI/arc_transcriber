@@ -41,7 +41,11 @@ arc_at2.Model(model, *, components=None, heads=None, hindi=False, threads=4, loo
 | `transcribe(audio, *, names=True, events=True)` | `Result` | one utterance. `audio` is a WAV path, a float32 or int16 array, or (n, channels); 16 kHz. |
 | `tag_text(text, *, names=True)` | `Result` | typed text (no times) |
 | `tag_words(words, *, names=True)` | `Result` | another recogniser's words: strings, or `(text, start, end)` |
+| `word_times_corrected` (property) | | True when the package states its recogniser's delay, so that word times are corrected (1.8.3) |
+| `word_cover(words, first, last=None, *, audio_s=0.0)` | | `(from, to)` in seconds: the sound to mute so that words first to last are very likely hidden whole. `words`: all words of the recording, in order. No guarantee; `UnsupportedError` without measured margins (1.8.3) |
 | `set_names(names)` | | entries: `"Name"`, `(name, kind[, aliases])`, or `{"name", "kind", "group", "aliases"}`. `[]` clears the list. |
+| `set_names_search(on=True)` | | look for the list in all words, not only in tagged names; overrides what the package says (1.8.4) |
+| `set_listen(start=2.0, cont=3.0)` | | experimental, medicine lists, 1step Arc Mini: a second reading with the list in mind; `0, 0` = off (1.8.4) |
 | `set_lookahead(la)` | | |
 | `stream(**options)` | `Stream` | see below |
 | `info` | `ModelInfo` | dir, name, model_version, min_libarc, libarc_version, components, lookahead, hindi_int8, load, threads, n_heads, n_heads_on, backend, library |

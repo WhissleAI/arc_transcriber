@@ -50,6 +50,7 @@ void arc_at2_hyp_free(arc_at2_hyp* h);
 /* the model's piece strings (UTF-8, word start = U+2581) */
 int arc_at2_asr_vocab(const arc_at2_asr* a);
 const char* arc_at2_asr_piece(const arc_at2_asr* a, int id);
+const char* arc_at2_asr_lookahead(const arc_at2_asr* a);   /* the opened lookahead, "70,1" ... */
 /* chunk geometry of the opened lookahead (mel frames) */
 void arc_at2_asr_geometry(const arc_at2_asr* a, int* first, int* shift, int* pre, int* d_model, int* n_mels);
 

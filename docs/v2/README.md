@@ -30,7 +30,7 @@ or `HF_TOKEN`); `scripts/fetch_model.sh NAME` downloads and checks one into `~/.
 
 **1step Arc Mini differs in three ways.** Its speech model runs in libarc itself, so a build without ONNX Runtime can transcribe,
 stream and tag. Its streams cut utterances at pauses and send `partial` updates about every second, so the lookahead setting
-does not apply. It has no names linker: `set_names` returns a state error.
+does not apply. Published packages have no names linker for it: `set_names` returns a state error.
 
 **Lookahead** sets how much audio the recogniser waits for before each step. A shorter one answers sooner, costs more compute and
 makes more mistakes.
@@ -92,6 +92,49 @@ c.components = ARC_AT2_ASR;
 arc_at2* m = arc_at2_open(MODEL, &c, err, sizeof err);
 arc_result* r = arc_at2_transcribe(m, pcm, n, NULL);       /* r->utts[0].words, .text; no tags, no heads */
 ```
+
+#### How exact are word times?
+
+A streaming recogniser writes a word some time after it is said, so the raw word times of 1step Arc Full and Large are late. From
+libarc 1.8.3 on, times are corrected when the model package says how late its recogniser writes (a `word_times` section in its
+`calibration.json`). Ask with `m.word_times_corrected` (Python) or `arc_at2_word_times(m)` (C). **The packages of 1step Arc Full
+2.1.0 and Large published up to December 2026 have no such section: their word times stay late**, also with 1.8.3. 1step Arc Mini
+places its words on the sound itself and needs no correction.
+
+The delay depends on the lookahead, so the values are kept per lookahead, and one that was not measured is left uncorrected:
+`{"word_times": {"lookahead": {"70,1": {"start_late_s": …}, …}}}`. After `set_lookahead` or opening a stream with another
+lookahead, `word_times_corrected` answers for the new one.
+
+Share of words whose reported start or end is within 0.2 s of the true one, one-shot, on clips not used to set the correction:
+
+| | Start, meetings | Start, phone calls | Start, read speech | End, meetings | End, phone calls | End, read speech |
+|---|---|---|---|---|---|---|
+| Mini | 91 % | 95 % | 93 % | 86 % | 87 % | 88 % |
+| Full, as published | 2 % | 0 % | 2 % | 22 % | 11 % | 19 % |
+| Full, corrected | 93 % | 94 % | 96 % | 86 % | 94 % | 97 % |
+| Full 70,6, corrected | 93 % | 94 % | 96 % | 86 % | 94 % | 95 % |
+| Full 70,1, corrected | 93 % | 90 % | 97 % | 86 % | 91 % | 95 % |
+| Large, as published | 1 % | 3 % | 2 % | 18 % | 19 % | 25 % |
+| Large, corrected | 77 % | 69 % | 74 % | 75 % | 70 % | 75 % |
+| Large 70,6, corrected | 80 % | 69 % | 74 % | 80 % | 70 % | 74 % |
+
+Rows without a lookahead are for the package's default. Uncorrected starts are late by about 0.45 s (Full) and 0.5 s (Large; 0.4 s
+with 70,6). Only words that the recogniser got right are counted (351 to 717 per
+cell). True times: hand-made for the meetings; for phone calls and read speech from a separate alignment program, which was checked
+against the hand-made ones. Times in a stream are the same as one-shot, apart from a few clips where the words themselves differ.
+
+**Muting or cutting out words.** Do not use a word's own start and end: they leave part of many words audible. Without
+the correction, the times of Full and Large must not be used for this at all. `word_cover` gives a wider stretch that also
+takes in the pauses around the word:
+
+```python
+ws = [w for u in r.utterances for w in u.words]           # all words, in order
+a, b = m.word_cover(ws, 3, 5, audio_s=seconds)            # hides words 3 to 5; UnsupportedError: no measured margins
+```
+
+On the same clips it held 97.5 to 99.8 % of the words whole, but only 84 to 92 % of words longer than 0.6 s, and it hides 0.8 to 1.1 s
+of other sound per word. It is no guarantee: words that were misheard or missed are not found at all. For private details, have a
+person check the result.
 
 ### 2. ASR and tags
 
@@ -173,7 +216,7 @@ In C, set `.hindi = ARC_AT2_HINDI_LIVE` and read `hindi` and `hindi_stable` of t
 - `hindi_stable` is the beginning on which two translations in a row agreed. It never changes until the final. The final line is a
   new, better translation, and may word that part differently.
 - The final line is the same as with `hindi="final"`.
-- 1step Arc Mini translates only when the words have changed, and at most once a second. The words come first: each `live` record
+- 1step Arc Mini translates only when the words have changed, and at most once a second within an utterance. The words come first: each `live` record
   follows the `partial` record with the same words.
 - A live translation runs inside `push`, so the next `push` waits for it. On an Apple M3 Pro with 2 threads and 1step Arc Mini 2.1.0
   it took 96 ms (median) and 302 ms (95th percentile). Per second of speech, live Hindi took 0.63 s of processor time in all,

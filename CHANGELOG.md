@@ -3,6 +3,22 @@
 Library versions of the C runtime in `c/` (`ARC_VERSION`). The ABI has been 2 throughout. Model versions are listed on the
 [model page](https://huggingface.co/WhissleAI/arc-transcriber).
 
+## 1.8.4 (candidate, not released)
+
+- New: `arc_at2_set_names_search` (Python: `Model.set_names_search`). The names list is looked for in all words, not only in words
+  tagged as names, so that lists of medicines, products or part names work. A run of up to five words that sounds like an entry is
+  checked by the names linker and comes back `linked`, `abstain` (unsure) or not at all; the words stay as heard. **Off for every
+  package published so far**, with the same results as 1.8.3; a package's linker file can switch it on (`names_search` in its
+  metadata) and carry its own cut-offs (`names_rule`). While it is on, the older check of tagged names does not run.
+- The rule depends on the length of the list. **Up to 20 entries, a link needs a clearer lead over the second candidate (.9 instead of
+  .6)**, because a short list makes any entry look like the best one. From 501 to 3,000 entries, only whole entries or aliases are
+  linked. Above 3,000 nothing is linked; close entries come back as unsure.
+- New: `tags/linker_q4.safetensors`, a names linker with a 4-bit name table (28 MB), as an optional file. Older libraries ignore it.
+- Changed: with the default components, a names linker that cannot be read no longer stops the model from opening. The model works as
+  if the file were absent, and `arc_at2_set_names` fails with the reason. Asked for by name (`ARC_AT2_LINKER`), it is still an error.
+- Experimental, off by default: `arc_at2_set_listen` (Python: `Model.set_listen`), 1step Arc Mini only, for medicine lists. Finished
+  utterances are read a second time with the list in mind; finds are links beside the unchanged transcript.
+
 ## 1.8.3 (candidate, not released)
 
 - New: `arc_at2_set_sound_only` (Python: `Model.set_sound_only`). The named heads are read from the sound alone, by a second pass of
@@ -13,6 +29,18 @@ Library versions of the C runtime in `c/` (`ARC_VERSION`). The ABI has been 2 th
 - New: live Hindi for 1step Arc Mini. `hindi = ARC_AT2_HINDI_LIVE` (Python: `stream(hindi="live")`) now sends `LIVE` records with
   `hindi` and `hindi_stable` while someone is speaking. Before, Mini gave Hindi only on finals. With Hindi off or on finals only,
   results are identical to 1.8.2.
+
+- **Changed, for packages that ask for it:** word times of 1step Arc Full and Large. Their recogniser writes a word about 0.4 to 0.5 s after
+  it is said, and word times carried that delay. A package can now state the delay, per lookahead (`word_times` in `calibration.json`); libarc then
+  moves starts back and gives each word a length that fits it, in results, streams, tags and linked names. **If your app already
+  subtracts a delay, stop doing so when `arc_at2_word_times(m)` returns 1** (Python: `Model.word_times_corrected`). Packages
+  without the section, which is all published ones so far, keep their times. Words, tags and scores do not change.
+- New: `arc_at2_word_cover` (Python: `Model.word_cover`), the stretch of sound to mute so that a word is very likely hidden whole. It needs
+  margins measured for the package and fails without them. How exact word times are: `docs/v2/README.md`.
+
+- Fixed: a damaged names linker file could make the library read outside its memory (1.8.0 to 1.8.2). It took a
+  `tags/linker.safetensors` with values that are not numbers, and a names list. Such a file is now refused: at opening, or by
+  `arc_at2_set_names` if the damage is in the large name table. Intact files are not affected; their results are the same.
 
 ## 1.8.2 (2026-12-24)
 

@@ -2,7 +2,7 @@
 
 The header is `c/include/arc.h` (the section "Arc Transcriber v2"). Link `libarc.a`, or `libarc.dylib` / `libarc.so`
 built with `make -C c shared`. 1step Arc Full and Large need a libarc built with ONNX Runtime (`make ARC_ORT=...`)
-for audio, and so does Hindi. 1step Arc Mini's audio and typed-text tagging need only libc. This page covers libarc 1.8.3 (`ARC_VERSION`, ABI 2).
+for audio, and so does Hindi. 1step Arc Mini's audio and typed-text tagging need only libc. This page covers libarc 1.8.4 (`ARC_VERSION`, ABI 2).
 
 ## Lifecycle
 
@@ -49,14 +49,18 @@ Always initialise the struct with `arc_at2_config_default`. Fields may be added 
 | `int arc_at2_model_info(const arc_at2* m, arc_at2_info* out)` | the folder, `MANIFEST.json` `name` / `model_version` (`"unknown"` when absent) / `min_libarc`, `ARC_VERSION`, the loaded components, `asr_on_first_use`, lookahead, `hindi_int8` (-1 when there is no Hindi), load mode, threads, heads (total / reported), and the ONNX Runtime backend (`"none"` without it) |
 | `int arc_at2_n_heads(const arc_at2* m)` | the model's tag heads (0 without the tag layer) |
 | `int arc_at2_head_desc(const arc_at2* m, int i, arc_at2_head_info* out)` | head i: `name`, `kind`, `n`, `labels`, `enabled` (reported), `computed` |
-| `const char* arc_version(void)`, `int arc_abi_version(void)` | `"1.8.3"`, 2 |
+| `const char* arc_version(void)`, `int arc_abi_version(void)` | `"1.8.4"`, 2 |
 | `int arc_version_compare(const char* a, const char* b)` | -1 / 0 / 1 for `"MAJOR.MINOR.PATCH"` |
 
 ## Calls
 
 | call | needs | |
 |---|---|---|
+| `int arc_at2_word_times(const arc_at2* m)` | | 1: word times are corrected for the recogniser's delay (`word_times` in `calibration.json`); 0: as the recogniser wrote them, late for 1step Arc Full and Large (1.8.3) |
+| `int arc_at2_word_cover(const arc_at2* m, const arc_ext_word* words, int n, int first, int last, float audio_s, float* from, float* to)` | | the sound to mute so that words first to last are very likely hidden whole; -1 without measured margins (1.8.3) |
 | `int arc_at2_set_names(arc_at2* m, const arc_name_entry* names, int n)` | linker | the names list (`name`, `kind`, `group`, `aliases`), encoded once; n = 0 clears it. On failure the old list stays. |
+| `int arc_at2_set_names_search(arc_at2* m, int on)` | linker | look for the list in all words, not only in tagged names; overrides what the package says (1.8.4) |
+| `int arc_at2_set_listen(arc_at2* m, float start, float cont)` | asr | experimental, medicine lists, 1step Arc Mini: a second reading with the list in mind; 0, 0 = off (1.8.4) |
 | `arc_result* arc_at2_transcribe(arc_at2* m, const float* pcm, size_t n, const arc_options* opt)` | ASR | one utterance of 16 kHz mono float. Words with times, and with `tags`: spans, heads, names, events, Hindi. `opt`: `names` (default 1 when a list is set) and `events` (default 1); NULL = defaults. Long audio: use a stream. |
 | `arc_result* arc_at2_tag_text(arc_at2* m, const char* text, const arc_options* opt)` | tags | typed text, split on spaces (no times, no frame heads) |
 | `arc_result* arc_at2_tag_words(arc_at2* m, const float* H, int T, const arc_ext_word* w, int n, const arc_options* opt)` | tags | another recogniser's words (times in seconds, or -1), optionally with v2 encoder frames `H [T, 1024]` |

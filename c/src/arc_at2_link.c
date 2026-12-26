@@ -705,8 +705,9 @@ arc_at2_linker* arc_at2_linker_load(const char* dir, const char* file) {
     arc_json_free(j);
     arc_free(js);
   }
+/* every value must be a number; the name table is left out (it stays on disk until used), its rows are checked in use */
 #define F(f, nm, n) if (!(l->f = arc_weights_f32(w, nm, n)) || !finite_all(l->f, n, path, nm)) goto fail
-#define M(f, nm, o, k) if (!(l->f = arc_weights_mat(w, nm, o, k))) goto fail
+#define M(f, nm, o, k) if (!(l->f = arc_weights_mat(w, nm, o, k)) || (l->f->w && !finite_all(l->f->w, (int64_t)(o) * (k), path, nm))) goto fail
   F(mlp_ln_w, "names.mlp.0.weight", db);
   F(mlp_ln_b, "names.mlp.0.bias", db);
   M(mlp1, "names.mlp.1.weight", d, db);
@@ -960,6 +961,12 @@ arc_at2_list* arc_at2_list_new(arc_at2_linker* l, arc_pool* pool, const arc_name
   }
   arc_free(ids);
   arc_free(nids);
+  for (int64_t c = 0; c < (int64_t)R * d; ++c)
+    if (!isfinite(x->E[c])) {
+      arc_seterr("the names linker's name table is damaged (a value that is no number): download the linker file again");
+      arc_at2_list_free(x);
+      return NULL;
+    }
   return x;
 }
 

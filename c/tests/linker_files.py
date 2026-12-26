@@ -26,7 +26,7 @@ C = {"no file": (None, GONE), "good file": (B, OK), "empty file": (b"", GONE), "
      "random bytes": (r.randbytes(5000), GONE), "header length huge": (struct.pack("<Q", 2**62) + B[8:4000], GONE), "header not json": (B[:8] + b"x" * n + body, GONE),
      "offset outside file": (ed(lambda x: x[k].update(data_offsets=[10**12, 10**12 + 4])), GONE), "one tensor missing": (ed(lambda x: x.pop(k)), GONE),
      "wrong shape": (ed(lambda x: x[k].update(shape=[3, 3])), GONE), "200 bytes flipped": (bytes(flip), EITHER),
-     "a small table is no number": (fill("rr.4.weight", nan), GONE), "a matrix is no number": (fill("rr.0.weight", nan), EITHER),
+     "a small table is no number": (fill("rr.4.weight", nan), GONE), "a matrix is no number": (fill("rr.0.weight", nan), GONE),
      "the scale is no number" if quant else "the name table is no number": (fill("names.bag.scale" if quant else k, nan), GONE if quant else EITHER),
      "names_rule not json": (meta(names_rule="{oops", names_search="1"), OK),
      "names_rule silly values": (meta(names_rule='{"s50":1e99,"slope":-5,"s_min":2,"s_max":-1,"short_n":1e30,"max_n":-1e30,"lead":null}', names_search="1"), OK),
