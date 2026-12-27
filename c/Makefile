@@ -14,6 +14,8 @@ ifneq ($(CPU),)
 CFLAGS += -mcpu=$(CPU)
 endif
 CFLAGS += -std=c11 -Iinclude -Isrc -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -pthread -fPIC
+# a function that the system headers do not declare returns int: its pointer would be cut in half. Never build that.
+CFLAGS += -Werror=implicit-function-declaration -Werror=int-conversion
 LDLIBS += -lm
 # NFT2 (Arc Transcriber Space) encoder + RNNT backend: make ARC_ORT=/path/to/onnxruntime (its include/ and lib/) links
 # ONNX Runtime and builds into build/nft2/; without it the library stays dependency-free and arc_nft2_create reports that no backend is built in.
@@ -23,6 +25,7 @@ NFT2_BE := src/arc_nft2_ort.c
 B ?= build/nft2
 CFLAGS += -I$(ARC_ORT)/include -I$(ARC_ORT)/include/onnxruntime -DARC_HAVE_ORT   # release tarball layout, or Homebrew's include/onnxruntime/
 LDLIBS += -L$(ARC_ORT)/lib -lonnxruntime -Wl,-rpath,$(abspath $(ARC_ORT))/lib
+LINKDIR := test_at2_linkdir test_at2_clip_end
 else
 NFT2_BE := src/arc_nft2_none.c
 B ?= build
@@ -37,7 +40,7 @@ endif
 SRC := $(filter-out src/arc_nft2_ort.c src/arc_nft2_none.c,$(wildcard src/*.c)) $(NFT2_BE)
 HDR := $(wildcard src/*.h include/*.h)
 OBJ := $(patsubst src/%.c,$(B)/%.o,$(SRC))
-UNIT := test_num test_ntext test_tidy test_date test_post test_echo test_speaker test_alias test_lm test_at2_hnum test_at2_numbers test_at2_threads test_at2_config test_at2_live test_voiced
+UNIT := test_num test_ntext test_tidy test_date test_post test_echo test_speaker test_alias test_lm test_at2_hnum test_at2_numbers test_at2_threads test_at2_config test_at2_live test_voiced $(LINKDIR)
 TESTS := $(UNIT) test_moon test_tok test_transcribe test_full store_hash test_whole_long test_score test_stream test_at2_asr test_at2_tags test_at2_link test_at2_api test_at2_hindi test_at2_hindi_api test_at2_live_hindi test_at2_listen
 
 all: $(B)/libarc.a $(B)/arc-transcribe $(B)/arc-stream $(B)/arc-score $(B)/arc-parity $(B)/arc-trim $(B)/arc-nft2 $(B)/arc-at2 $(B)/arc-at2-stream $(B)/arc-at2-live-eval $(B)/nft2-app-example $(B)/at2-live-example $(addprefix $(B)/,$(TESTS))
@@ -82,6 +85,8 @@ $(B)/at2-live-example: examples/at2_live.c include/arc.h $(B)/libarc.a
 	$(CC) $(CFLAGS) $< $(B)/libarc.a $(LDLIBS) -o $@
 $(B)/test_%: tests/test_%.c $(B)/libarc.a
 	$(CC) $(CFLAGS) $< $(B)/libarc.a $(LDLIBS) -o $@
+$(B)/test_at2_linkdir: tests/test_at2_linkdir.c src/arc_nft2_ort.c $(B)/libarc.a
+	$(CC) $(CFLAGS) $< $(B)/libarc.a $(LDLIBS) -o $@
 $(B)/store_hash: tests/store_hash.c $(B)/libarc.a
 	$(CC) $(CFLAGS) $< $(B)/libarc.a $(LDLIBS) -o $@
 $(B):
@@ -106,6 +111,8 @@ test: $(addprefix $(B)/,$(UNIT))
 	$(B)/test_at2_config $(AT2) $(if $(AT2),../examples/example_synth.wav)
 	$(B)/test_at2_live
 	$(B)/test_voiced
+	$(if $(LINKDIR),$(B)/test_at2_linkdir $(AT2) $(if $(AT2),../examples/example_synth.wav))
+	$(if $(LINKDIR),$(B)/test_at2_clip_end $(AT2) $(if $(AT2),../examples/example_synth.wav))
 	@if command -v $(PY) >/dev/null 2>&1; then CC="$(CC)" $(PY) ../bindings/python/tests/test_struct_layout.py; else echo "SKIP test_struct_layout: no $(PY)"; fi
 
 # the release's golden check (needs the weights): make parity MINI=/path/arc-v1/mini (revision v1.2.0) [ARC=..] [PY=python]

@@ -314,6 +314,14 @@ class Model:
                          bool(i.asr_on_first_use), _s(i.lookahead), None if i.hindi_int8 < 0 else bool(i.hindi_int8),
                          "read" if i.load else "mmap", i.threads, i.n_heads, i.n_heads_on, _s(i.backend), self._lib._path)
 
+    @property
+    def clip_end(self) -> str:
+        """what the tags hear at the end of a clip: "none" (nothing added) or, for 1step Arc Full and Large before libarc 1.8.5,
+        "silence_0.5s". Scores of the two ways differ, so a calibration must come from the same one"""
+        if hasattr(self._lib, "arc_at2_clip_end"):
+            return _s(self._lib.arc_at2_clip_end(self._handle()))
+        return "none" if "moonshine" in (Path(self.info.dir) / "asr/config.json").read_text(errors="replace") else "silence_0.5s"
+
     def catalog(self) -> List[HeadInfo]:
         """every tag head of the model with its labels (enabled or not)"""
         out = []

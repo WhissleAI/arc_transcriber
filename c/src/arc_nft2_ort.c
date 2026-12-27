@@ -7,7 +7,7 @@
  * stored in encoder.weights is handed to ONNX Runtime as an OrtValue over the memory-mapped file (AddInitializer),
  * so the two encoder sessions share the weights and the prepacked int8 matrices (one prepacked-weights container).
  * Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see LICENSE. */
-#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700   /* realpath: glibc declares it only from XSI on; includes POSIX 2008 */
 #include "arc_nft2_be.h"
 
 #include <fcntl.h>
@@ -565,6 +565,16 @@ void arc_nft2_be_cache_free(arc_nft2_cache* c) {
   arc_free(c->ch);
   arc_free(c->tm);
   arc_free(c);
+}
+
+arc_nft2_cache* arc_nft2_be_cache_copy(arc_nft2_be* b, const arc_nft2_cache* c) {
+  arc_nft2_cache* q = c ? arc_nft2_be_cache_new(b) : NULL;
+  if (!q) return NULL;
+  const arc_nft2_dims* d = &b->d;
+  memcpy(q->ch, c->ch, sizeof(float) * (size_t)d->n_layers * d->cache_ch * d->d_model);
+  memcpy(q->tm, c->tm, sizeof(float) * (size_t)d->n_layers * d->d_model * d->conv_cache);
+  q->len = c->len;
+  return q;
 }
 
 static OrtValue* tensor(arc_nft2_be* b, void* p, size_t bytes, const int64_t* shape, int nd, ONNXTensorElementDataType t) {

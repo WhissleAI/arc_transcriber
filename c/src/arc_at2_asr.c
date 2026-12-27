@@ -184,6 +184,12 @@ void arc_at2_asr_geometry(const arc_at2_asr* a, int* first, int* shift, int* pre
 /* NeMo AudioToMelSpectrogramPreprocessor (normalize NA, no dither): pre-emphasis, centred |STFT|^2 with zero padding
  * (n_fft 512, hop 160, window 400), log(fb @ p + guard); its valid length, n // 160 frames (the STFT's extra last
  * frame is masked by the preprocessor and not streamed). M [nf, n_mels] */
+/* encoder frames that cover F mel frames (the full-sequence encoder length: three halvings) */
+static int covering(int F) {
+  for (int k = 0; k < 3; ++k) F = F / 2 + 1;
+  return F;
+}
+
 static float* log_mel(const arc_at2_asr* a, const float* y, int n, int* nf) {
   int F = n / HOP, nm = a->d.n_mels;
   *nf = F;
@@ -348,6 +354,20 @@ static int words(arc_at2_asr* a, arc_at2_hyp* h) {
   return 0;
 }
 
+/* The tags are read from the clip as it ends. The silence added for the last words changes every encoder frame of the
+ * chunk it falls into (attention sees the whole chunk), and the tag layer was trained without it: 1step Arc Full read
+ * the voice right on 96 of 150 far-microphone clips with it, on 121 without. So the chunk in which the clip ends is
+ * read twice from the same caches: with the silence for the words, and here without it for the tags.
+ * x: [pre-encode cache | mel frames of the clip only], n rows. Writes *k frames; the caches c stay as they are. */
+static int clean_end(arc_at2_asr* a, const arc_nft2_cache* c, int first, const float* x, int n, float* out, float* early, int cap, int* k) {
+  arc_nft2_cache* q = arc_nft2_be_cache_copy(a->be, c);
+  *k = 0;
+  if (!q) return -1;
+  int rc = arc_nft2_be_chunk(a->be, q, first, x, n, out, early, cap, k);
+  arc_nft2_be_cache_free(q);
+  return rc;
+}
+
 arc_at2_hyp* arc_at2_asr_run(arc_at2_asr* a, const float* pcm, size_t n) {
   const arc_nft2_dims* d = &a->d;
   int D = d->d_model, nm = d->n_mels;
@@ -367,9 +387,7 @@ arc_at2_hyp* arc_at2_asr_run(arc_at2_asr* a, const float* pcm, size_t n) {
   if (!M) goto fail;
   /* the frames covering the clip: the full-sequence encoder length of n // 160 mel frames (3 x (L // 2 + 1)) */
   {
-    int L = (int)(n / HOP);
-    for (int k = 0; k < 3; ++k) L = L / 2 + 1;
-    h->T_audio = L;
+    h->T_audio = covering((int)(n / HOP));
     h->duration = (float)n / 16000.0f;
   }
   h->mel = M;
@@ -385,7 +403,10 @@ arc_at2_hyp* arc_at2_asr_run(arc_at2_asr* a, const float* pcm, size_t n) {
   float* ob = arc_malloc(sizeof(float) * (size_t)(big / 2 + 8) * D);
   float* eb = DE ? arc_malloc(sizeof(float) * (size_t)(big / 2 + 8) * DE) : NULL;
   arc_nft2_cache* c = arc_nft2_be_cache_new(a->be);
-  int rc = !h->H || !xb || !ob || !c || (DE && (!h->E || !eb)) ? -1 : 0, T = 0;
+  /* the clip's own mel frames, and the encoder frames of its last chunk read without the added silence */
+  int Fc = 0, Tc = 0, kc = 0;
+  float *Mc = np > n ? log_mel(a, pcm, (int)n, &Fc) : NULL, *Hc = NULL, *Ec = NULL;
+  int rc = !h->H || !xb || !ob || !c || (DE && (!h->E || !eb)) || (np > n && !Mc) ? -1 : 0, T = 0;
   for (int idx = 0; !rc && idx < F;) {
     int first = idx == 0;
     int size = first ? d->first : d->chunk;
@@ -399,6 +420,21 @@ arc_at2_hyp* arc_at2_asr_run(arc_at2_asr* a, const float* pcm, size_t n) {
     memcpy(xb + (size_t)pre_n * nm, M + (size_t)idx * nm, sizeof(float) * (size_t)nn * nm);
     xn = pre_n + nn;
     int k = 0;
+    if (Mc && idx < Fc && idx + size >= Fc) {
+      int nc = Fc - idx;
+      float* xc = arc_malloc(sizeof(float) * (size_t)(pre_n + nc) * nm);
+      Hc = arc_malloc(sizeof(float) * (size_t)(big / 2 + 8) * D);
+      Ec = DE ? arc_malloc(sizeof(float) * (size_t)(big / 2 + 8) * DE) : NULL;
+      if (!xc || !Hc || (DE && !Ec)) rc = -1;
+      else {
+        memcpy(xc, xb, sizeof(float) * (size_t)pre_n * nm);
+        memcpy(xc + (size_t)pre_n * nm, Mc + (size_t)idx * nm, sizeof(float) * (size_t)nc * nm);
+        Tc = T;
+        rc = clean_end(a, c, first, xc, pre_n + nc, Hc, Ec, big / 2 + 8, &kc);
+      }
+      arc_free(xc);
+      if (rc) break;
+    }
     if (arc_nft2_be_chunk(a->be, c, first, xb, xn, ob, eb, big / 2 + 8, &k)) {
       rc = -1;
       break;
@@ -434,8 +470,18 @@ arc_at2_hyp* arc_at2_asr_run(arc_at2_asr* a, const float* pcm, size_t n) {
   arc_free(xb);
   arc_free(ob);
   arc_free(eb);
+  arc_free(Mc);
   h->T = T;
-  if (rc || greedy(a, h->H, T, h) || words(a, h)) goto fail;
+  rc = rc || greedy(a, h->H, T, h) || words(a, h);
+  if (!rc && kc > 0) {   /* the words are read: from here on H (and E) are the tag layer's */
+    if (kc > h->T_audio - Tc) kc = h->T_audio - Tc;
+    if (kc > T - Tc) kc = T - Tc;
+    if (kc > 0) memcpy(h->H + (size_t)Tc * D, Hc, sizeof(float) * (size_t)kc * D);
+    if (kc > 0 && DE) memcpy(h->E + (size_t)Tc * DE, Ec, sizeof(float) * (size_t)kc * DE);
+  }
+  arc_free(Hc);
+  arc_free(Ec);
+  if (rc) goto fail;
   return h;
 fail:
   arc_at2_hyp_free(h);
@@ -676,15 +722,51 @@ int arc_at2_asr_stream_push(arc_at2_asr_stream* s, const float* pcm, size_t n) {
 
 int arc_at2_asr_stream_finish(arc_at2_asr_stream* s) {
   if (!s || s->finished) return -1;
-  size_t pad = (size_t)(s->a->tail_pad_s * 16000 + 0.5);
-  if (feed(s, NULL, pad)) return -1;
+  arc_at2_asr* a = s->a;
+  const arc_nft2_dims* d = &a->d;
+  size_t pad = (size_t)(a->tail_pad_s * 16000 + 0.5);
+  /* the last chunk without the added silence, for the tags (clean_end), as arc_at2_asr_run */
+  int nm = d->n_mels, D = d->d_model, DE = d->n_early * D, Fc = (int)(s->n_in / HOP), Tc = s->T, kc = 0, rc = 0;
+  float *Hc = NULL, *Ec = NULL;
+  if (pad && Fc > s->idx) {
+    int first = !s->started, pre_n = first ? a->first_pre : d->pre, have = s->idx < pre_n ? s->idx : pre_n, nc = Fc - s->idx;
+    float* xc = arc_calloc(sizeof(float) * (size_t)(pre_n + nc) * nm);
+    Hc = arc_malloc(sizeof(float) * (size_t)(s->big / 2 + 8) * D);
+    Ec = DE ? arc_malloc(sizeof(float) * (size_t)(s->big / 2 + 8) * DE) : NULL;
+    if (!xc || !Hc || (DE && !Ec)) rc = -1;
+    else {
+      memcpy(xc + (size_t)(pre_n - have) * nm, s->M + (size_t)(s->idx - have - s->M_base) * nm, sizeof(float) * (size_t)have * nm);
+      for (int t = 0; t < nc; ++t) {
+        float* to = xc + (size_t)(pre_n + t) * nm;
+        if (s->idx + t < s->F) memcpy(to, s->M + (size_t)(s->idx + t - s->M_base) * nm, sizeof(float) * (size_t)nm);
+        else mel_frame(s, s->idx + t, to);
+      }
+      rc = clean_end(a, s->c, first, xc, pre_n + nc, Hc, Ec, s->big / 2 + 8, &kc);
+    }
+    arc_free(xc);
+  }
+  if (!rc && feed(s, NULL, pad)) rc = -1;
   s->finished = 1;
   /* the preprocessor's valid length: n // 160 frames, zero padding past the end */
-  if (compute_mels(s, (int)(s->n_in / HOP))) return -1;
-  return run_chunks(s);
+  if (!rc && compute_mels(s, (int)(s->n_in / HOP))) rc = -1;
+  if (!rc) rc = run_chunks(s);
+  if (!rc && kc > 0) {
+    int L = covering(Fc);
+    if (kc > L - Tc) kc = L - Tc;
+    if (kc > s->T - Tc) kc = s->T - Tc;
+    if (kc > 0) memcpy(s->H + (size_t)(Tc - s->H_base) * D, Hc, sizeof(float) * (size_t)kc * D);
+    if (kc > 0 && s->E) memcpy(s->E + (size_t)(Tc - s->H_base) * DE, Ec, sizeof(float) * (size_t)kc * DE);
+  }
+  arc_free(Hc);
+  arc_free(Ec);
+  return rc;
 }
 
 int arc_at2_asr_stream_frames(const arc_at2_asr_stream* s) { return s->T; }
+int arc_at2_asr_stream_audio_frames(const arc_at2_asr_stream* s) {
+  int L = covering((int)(s->n_audio / HOP));
+  return s->finished && L < s->T ? L : s->T;
+}
 const float* arc_at2_asr_stream_H(const arc_at2_asr_stream* s, int t) {
   return t >= s->H_base && t < s->T ? s->H + (size_t)(t - s->H_base) * s->a->d.d_model : NULL;
 }

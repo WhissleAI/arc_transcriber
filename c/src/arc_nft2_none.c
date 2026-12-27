@@ -18,6 +18,10 @@ arc_nft2_cache* arc_nft2_be_cache_new(arc_nft2_be* b) {
   return NULL;
 }
 void arc_nft2_be_cache_free(arc_nft2_cache* c) { (void)c; }
+arc_nft2_cache* arc_nft2_be_cache_copy(arc_nft2_be* b, const arc_nft2_cache* c) {
+  (void)b, (void)c;
+  return NULL;
+}
 int arc_nft2_be_chunk(arc_nft2_be* b, arc_nft2_cache* c, int first, const float* x, int n, float* out, float* tap,
                       int cap, int* k) {
   (void)b, (void)c, (void)first, (void)x, (void)n, (void)out, (void)tap, (void)cap, (void)k;

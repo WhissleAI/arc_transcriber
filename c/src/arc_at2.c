@@ -2,6 +2,7 @@
  * the words and encoder frames, the tag layer (arc_at2_tags.h) every head, the linker (arc_at2_link.h) the names;
  * results are ordinary arc_result values (tags on words and spans as in v1) plus arc_utt_heads.
  * Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see LICENSE. */
+#define _POSIX_C_SOURCE 200809L   /* lstat with -std=c11 on glibc */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -173,6 +174,10 @@ int arc_at2_word_times(const arc_at2* m) {
   for (int i = 0; i < m->n_wt; ++i)   /* the recogniser is not open yet, so its default lookahead is not known */
     if (m->wt[i].fix) return 1;
   return 0;
+}
+
+const char* arc_at2_clip_end(const arc_at2* m) {
+  return m && (!m->components || (m->components & ARC_AT2_ASR)) ? "none" : NULL;
 }
 
 int arc_at2_word_cover(const arc_at2* m, const arc_ext_word* w, int n, int first, int last, float audio_s, float* from, float* to) {
@@ -1970,6 +1975,8 @@ static arc_result* tag_open(arc_at2_stream* s, const uwords* u, int hb, int disp
   int f0 = ffirst - AT2S_LEAD, f1 = flast + 1 + AT2S_TRAIL;
   while (f0 < ffirst && !arc_at2_asr_stream_H(s->as, f0)) f0++;
   if (f1 > T) f1 = T;
+  int Ta = arc_at2_asr_stream_audio_frames(s->as);   /* after the end: not the frames of the added silence */
+  if (f1 > Ta && Ta > f0) f1 = Ta;
   if (f1 <= f0) f1 = f0 + 1 <= T ? f0 + 1 : f0;
   arc_options o;
   memset(&o, 0, sizeof o);

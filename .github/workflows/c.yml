@@ -33,6 +33,26 @@ jobs:
       - name: Unit tests (no weights)
         run: make -C c test
 
+  # Debian's headers declare only what a file asks for; Ubuntu and macOS hide a missing feature macro. Both builds, with ONNX Runtime
+  # in the second one: the link test runs without weights.
+  debian:
+    runs-on: ubuntu-latest
+    container: debian:bookworm
+    steps:
+      - name: Tools
+        run: apt-get update && apt-get install -y --no-install-recommends gcc make libc6-dev binutils python3 python3-numpy curl ca-certificates git
+      - uses: actions/checkout@v4
+      - name: Build and test
+        run: make -C c -j4 && make -C c test
+      - name: Build and test with ONNX Runtime
+        run: |
+          mkdir ort
+          curl -fsSL https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/onnxruntime-linux-x64-1.23.2.tgz | tar xz -C ort --strip-components=1
+          CFLAGS="-O2 -U_FORTIFY_SOURCE" make -C c -j4 ARC_ORT=$PWD/ort all shared
+          CFLAGS="-O2 -U_FORTIFY_SOURCE" make -C c ARC_ORT=$PWD/ort test
+      - name: Build the server
+        run: make -C deploy -j4
+
   parity:
     if: github.event_name == 'workflow_dispatch' && inputs.parity
     runs-on: ubuntu-latest

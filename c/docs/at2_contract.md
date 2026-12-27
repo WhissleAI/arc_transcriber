@@ -19,6 +19,10 @@ data will not change.
   drops the short last chunk and the last word or two (13 of 40 reference clips lost words or final punctuation);
   with it the last words get their lookahead (the streamed transcript is then often *better* than the offline pass,
   which has no right context at the end).
+  **The words only (1.8.5).** The tag layer was trained and measured on clips that end where the recording ends. The last
+  chunk's frames depend on what follows, so with the silence every tag of the clip moved, most of all the voice. When the
+  clip ends inside a chunk, that chunk is therefore run a second time, from the same caches, with only the clip's own mel
+  frames, and its frames replace those of the first run in `H` and in the early layers. `arc_at2_clip_end` returns "none".
 - RNNT: SentencePiece vocabulary of 1024 pieces, blank = 1024 (so 1025 logits). Prediction net: embedding 640,
   2-layer LSTM 640. Joint: `enc 1024 -> 640`, `pred 640 -> 640`, ReLU, `640 -> 1025`. Greedy, at most 10 symbols per
   encoder frame.
@@ -109,7 +113,7 @@ One object per utterance (C: `arc_at2_hyp`, header `c/src/arc_at2_asr.h`; Python
 
 | field | shape / type | meaning |
 |---|---|---|
-| `H` | [T, 1024] f32, time-major | final encoder output (after layer 24's `norm_out`), all chunks concatenated. **This is `enc` for the TagLayer** (transpose to (1, 1024, T); `enc_len = T`). |
+| `H` | [T, 1024] f32, time-major | final encoder output (after layer 24's `norm_out`), all chunks concatenated; `H[:T_audio]` without the added silence (above). **This is `enc` for the TagLayer** (transpose to (1, 1024, T); `enc_len = T`). |
 | `T` | int | encoder frames incl. the tail padding's; frame t covers [t*80, (t+1)*80) ms of the input |
 | `T_audio` | int | frames covering the clip: the full-sequence encoder length of `n // 160` mel frames (3 x `L // 2 + 1`); **the TagLayer gets `H[:T_audio]`**, the same length as the offline pass |
 | `ids` | [n_tok] i32 | greedy RNNT piece ids (0..1023), in emission order |

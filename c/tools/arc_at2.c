@@ -5,7 +5,7 @@
  * optional); prints each utterance's text, inline tags, intent and act, then the RTFx (audio seconds / wall seconds of
  * arc_at2_transcribe, the first clip of several not counted) and, with refs, the WER (lower case, letters / digits / apostrophes).
  * Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see LICENSE. */
-#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700   /* realpath (arc_model_name.h) */
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>

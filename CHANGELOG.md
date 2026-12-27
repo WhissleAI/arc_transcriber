@@ -3,6 +3,28 @@
 Library versions of the C runtime in `c/` (`ARC_VERSION`). The ABI has been 2 throughout. Model versions are listed on the
 [model page](https://huggingface.co/WhissleAI/arc-transcriber).
 
+## 1.8.5 (2026-12-26)
+
+- **Fixed: 1step Arc Full and Large crashed when they were opened, if the library had been built on Debian** (also in Debian-based Docker
+  images such as `python:3.11-slim`), in 1.8.3 and 1.8.4. A system function was used without its declaration, so an address was cut in
+  half. The macOS download and 1step Arc Mini were not affected, and results are the same. If you built 1.8.3 or 1.8.4 on Linux, build
+  again.
+- **Fixed: the tags of 1step Arc Full and Large were read with half a second of silence behind the clip.** Versions 1.6.0 to 1.8.4 do this
+  with Large, 1.7.0 to 1.8.4 with Full. The library adds the silence so that the last words are not lost, but the tags were trained
+  without it, and the end of the clip sounded different to them.
+  - **The words do not change, and neither do their times.** In our checks they were the same on every clip.
+  - **The tags change.** The voice reading (male or female) of Full suffered most: on 518 far-microphone clips, 417 are now right
+    instead of 319. Other tags change on some clips, mostly between answers that were close, such as intent, subject and role. How much
+    of the private details is found stays the same.
+  - Large changes only a little: on 60 clips, its voice reading stayed the same.
+  - 1step Arc Mini never had the silence. Its results do not change.
+- **Measure your own cut-offs and calibrations again** if you set them on scores of Full or Large from an older version. One cut-off inside
+  1step Arc Full 2.1.0 is affected as well: swearing is now marked wrongly a little more often (in 49 of 925 test clips without it, before 33).
+- New: `arc_at2_clip_end` (Python: `Model.clip_end`) says what the tags hear at the end of a clip: `none` from this version on.
+- One transcription with Full takes a little longer, up to about 0.1 s on an Apple laptop; memory use stays the same.
+- Every build now stops at a call of an undeclared function instead of only warning. A new test opens a model from a plain folder and
+  from a folder of links, and the checks also run on Debian.
+
 ## 1.8.4 (2026-12-26)
 
 - New: `arc_at2_set_names_search` (Python: `Model.set_names_search`). The names list is looked for in all words, not only in words
