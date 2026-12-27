@@ -8,6 +8,8 @@
  * results as the folder, and, when libarc has ONNX Runtime and V2_DIR has asr/ (and file.wav is given), ASR-only
  * transcription, the one-stream rule and the Hindi precision pick.
  * Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see LICENSE. */
+#define _DARWIN_C_SOURCE 1   /* mkdtemp */
+#define _XOPEN_SOURCE 700
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

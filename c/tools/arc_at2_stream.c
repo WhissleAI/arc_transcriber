@@ -6,7 +6,7 @@
  * --check: also run arc_at2_transcribe on the clip and compare its words with one long-endpoint stream of the same
  * clip (the streamed ASR must give the same tokens). The --names file: one name per line, or a JSON array of strings.
  * Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see LICENSE. */
-#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700   /* realpath (arc_model_name.h) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

@@ -7,7 +7,7 @@
  * stored in encoder.weights is handed to ONNX Runtime as an OrtValue over the memory-mapped file (AddInitializer),
  * so the two encoder sessions share the weights and the prepacked int8 matrices (one prepacked-weights container).
  * Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see LICENSE. */
-#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700   /* realpath: glibc declares it only from XSI on; includes POSIX 2008 */
 #include "arc_nft2_be.h"
 
 #include <fcntl.h>

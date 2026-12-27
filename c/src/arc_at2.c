@@ -2,6 +2,7 @@
  * the words and encoder frames, the tag layer (arc_at2_tags.h) every head, the linker (arc_at2_link.h) the names;
  * results are ordinary arc_result values (tags on words and spans as in v1) plus arc_utt_heads.
  * Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0; see LICENSE. */
+#define _POSIX_C_SOURCE 200809L   /* lstat with -std=c11 on glibc */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

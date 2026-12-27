@@ -10,6 +10,7 @@ B ?= build
 C := ../c
 VERSION ?= 0.1.0+$(shell git -C .. rev-parse --short HEAD 2>/dev/null || echo dev)
 CFLAGS += -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -pthread -I$(C)/include -I$(C)/tools -Iserver
+CFLAGS += -Werror=implicit-function-declaration -Werror=int-conversion
 CFLAGS += -DARC_DEPLOY_VERSION=\"$(VERSION)\"
 LDLIBS += -lm -pthread
 ARC_ORT ?=

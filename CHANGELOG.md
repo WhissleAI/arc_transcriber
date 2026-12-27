@@ -3,6 +3,15 @@
 Library versions of the C runtime in `c/` (`ARC_VERSION`). The ABI has been 2 throughout. Model versions are listed on the
 [model page](https://huggingface.co/WhissleAI/arc-transcriber).
 
+## 1.8.5 (candidate, not released)
+
+- **Fixed: 1step Arc Full and Large crashed when they were opened, if the library had been built on Debian** (also in Debian-based Docker
+  images such as `python:3.11-slim`), in 1.8.3 and 1.8.4. A system function was used without its declaration, so an address was cut in
+  half. The macOS download and 1step Arc Mini were not affected, and results are the same. If you built 1.8.3 or 1.8.4 on Linux, build
+  again.
+- Every build now stops at a call of an undeclared function instead of only warning. A new test opens a model from a plain folder and
+  from a folder of links, and the checks also run on Debian.
+
 ## 1.8.4 (2026-12-26)
 
 - New: `arc_at2_set_names_search` (Python: `Model.set_names_search`). The names list is looked for in all words, not only in words
