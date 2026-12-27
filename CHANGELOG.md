@@ -3,7 +3,7 @@
 Library versions of the C runtime in `c/` (`ARC_VERSION`). The ABI has been 2 throughout. Model versions are listed on the
 [model page](https://huggingface.co/WhissleAI/arc-transcriber).
 
-## 1.8.5 (candidate, not released)
+## 1.8.5 (2026-12-26)
 
 - **Fixed: 1step Arc Full and Large crashed when they were opened, if the library had been built on Debian** (also in Debian-based Docker
   images such as `python:3.11-slim`), in 1.8.3 and 1.8.4. A system function was used without its declaration, so an address was cut in
