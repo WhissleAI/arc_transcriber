@@ -8,10 +8,23 @@
 #include "arc_at2_asr.h"
 #include "wav.h"
 
+/* does the model's asr/config.json name lookaheads? 1step Arc Mini's does not: its tags never heard any added silence */
+static int has_lookahead(const char* dir) {
+  char path[4200], buf[65536];
+  snprintf(path, sizeof path, "%s/config.json", dir);
+  FILE* f = fopen(path, "rb");
+  if (!f) return 1;   /* let the opening report it */
+  size_t n = fread(buf, 1, sizeof buf - 1, f);
+  buf[n] = 0;
+  fclose(f);
+  return strstr(buf, "lookahead") != NULL;
+}
+
 int main(int argc, char** argv) {
   if (argc < 3) return puts("test_at2_clip_end: SKIP (no model given)"), 0;
   char dir[4096], err[1024] = "";
   snprintf(dir, sizeof dir, "%s/asr", argv[1]);
+  if (!has_lookahead(dir)) return puts("test_at2_clip_end: SKIP (this model has no lookahead setting, and no silence is added to its clips)"), 0;
   size_t got = 0;
   int rate = 0;
   float* x = wav_read(argv[2], &got, &rate);
