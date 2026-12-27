@@ -25,7 +25,7 @@ NFT2_BE := src/arc_nft2_ort.c
 B ?= build/nft2
 CFLAGS += -I$(ARC_ORT)/include -I$(ARC_ORT)/include/onnxruntime -DARC_HAVE_ORT   # release tarball layout, or Homebrew's include/onnxruntime/
 LDLIBS += -L$(ARC_ORT)/lib -lonnxruntime -Wl,-rpath,$(abspath $(ARC_ORT))/lib
-LINKDIR := test_at2_linkdir
+LINKDIR := test_at2_linkdir test_at2_clip_end
 else
 NFT2_BE := src/arc_nft2_none.c
 B ?= build
@@ -112,6 +112,7 @@ test: $(addprefix $(B)/,$(UNIT))
 	$(B)/test_at2_live
 	$(B)/test_voiced
 	$(if $(LINKDIR),$(B)/test_at2_linkdir $(AT2) $(if $(AT2),../examples/example_synth.wav))
+	$(if $(LINKDIR),$(B)/test_at2_clip_end $(AT2) $(if $(AT2),../examples/example_synth.wav))
 	@if command -v $(PY) >/dev/null 2>&1; then CC="$(CC)" $(PY) ../bindings/python/tests/test_struct_layout.py; else echo "SKIP test_struct_layout: no $(PY)"; fi
 
 # the release's golden check (needs the weights): make parity MINI=/path/arc-v1/mini (revision v1.2.0) [ARC=..] [PY=python]
