@@ -43,6 +43,7 @@ arc_at2.Model(model, *, components=None, heads=None, hindi=False, threads=4, loo
 | `tag_words(words, *, names=True)` | `Result` | another recogniser's words: strings, or `(text, start, end)` |
 | `word_times_corrected` (property) | | True when the package states its recogniser's delay, so that word times are corrected (1.8.3) |
 | `word_cover(words, first, last=None, *, audio_s=0.0)` | | `(from, to)` in seconds: the sound to mute so that words first to last are very likely hidden whole. `words`: all words of the recording, in order. No guarantee; `UnsupportedError` without measured margins (1.8.3) |
+| `clip_end` (property) | | what the tags hear at the end of a clip: `"none"`, or `"silence_0.5s"` for 1step Arc Full and Large with a library before 1.8.5. A calibration fits only scores read the same way (1.8.5) |
 | `set_names(names)` | | entries: `"Name"`, `(name, kind[, aliases])`, or `{"name", "kind", "group", "aliases"}`. `[]` clears the list. |
 | `set_names_search(on=True)` | | look for the list in all words, not only in tagged names; overrides what the package says (1.8.4) |
 | `set_listen(start=2.0, cont=3.0)` | | experimental, medicine lists, 1step Arc Mini: a second reading with the list in mind; `0, 0` = off (1.8.4) |

@@ -176,6 +176,10 @@ int arc_at2_word_times(const arc_at2* m) {
   return 0;
 }
 
+const char* arc_at2_clip_end(const arc_at2* m) {
+  return m && (!m->components || (m->components & ARC_AT2_ASR)) ? "none" : NULL;
+}
+
 int arc_at2_word_cover(const arc_at2* m, const arc_ext_word* w, int n, int first, int last, float audio_s, float* from, float* to) {
   arc_clearerr();
   if (!m || !w || !from || !to || first < 0 || last < first || last >= n)
@@ -1971,6 +1975,8 @@ static arc_result* tag_open(arc_at2_stream* s, const uwords* u, int hb, int disp
   int f0 = ffirst - AT2S_LEAD, f1 = flast + 1 + AT2S_TRAIL;
   while (f0 < ffirst && !arc_at2_asr_stream_H(s->as, f0)) f0++;
   if (f1 > T) f1 = T;
+  int Ta = arc_at2_asr_stream_audio_frames(s->as);   /* after the end: not the frames of the added silence */
+  if (f1 > Ta && Ta > f0) f1 = Ta;
   if (f1 <= f0) f1 = f0 + 1 <= T ? f0 + 1 : f0;
   arc_options o;
   memset(&o, 0, sizeof o);

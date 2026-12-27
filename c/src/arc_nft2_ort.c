@@ -567,6 +567,16 @@ void arc_nft2_be_cache_free(arc_nft2_cache* c) {
   arc_free(c);
 }
 
+arc_nft2_cache* arc_nft2_be_cache_copy(arc_nft2_be* b, const arc_nft2_cache* c) {
+  arc_nft2_cache* q = c ? arc_nft2_be_cache_new(b) : NULL;
+  if (!q) return NULL;
+  const arc_nft2_dims* d = &b->d;
+  memcpy(q->ch, c->ch, sizeof(float) * (size_t)d->n_layers * d->cache_ch * d->d_model);
+  memcpy(q->tm, c->tm, sizeof(float) * (size_t)d->n_layers * d->d_model * d->conv_cache);
+  q->len = c->len;
+  return q;
+}
+
 static OrtValue* tensor(arc_nft2_be* b, void* p, size_t bytes, const int64_t* shape, int nd, ONNXTensorElementDataType t) {
   OrtValue* v = NULL;
   if (ok(g_ort->CreateTensorWithDataAsOrtValue(b->mem, p, bytes, shape, (size_t)nd, t, &v), "tensor")) return NULL;

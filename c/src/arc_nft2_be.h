@@ -42,6 +42,8 @@ const char* arc_nft2_be_name(void);   /* "onnxruntime 1.23.2", "none" */
 /* The encoder's layer caches, zero at the start of an utterance. */
 arc_nft2_cache* arc_nft2_be_cache_new(arc_nft2_be* b);
 void arc_nft2_be_cache_free(arc_nft2_cache* c);
+/* a copy of the caches as they are now (free it), so that a chunk can be read twice; NULL on failure */
+arc_nft2_cache* arc_nft2_be_cache_copy(arc_nft2_be* b, const arc_nft2_cache* c);
 /* One streaming chunk: x [n, n_mels] mel frames, time-major (chunk 0: the first `first` frames with first = 1; later:
  * the pre cached frames then the new ones). Writes *k encoder frames to out [k, d_model] and, when the backend was
  * opened with a tap, the tap's frames to tap [k, d_model] (may be NULL); with dims.n_early, tap is [k, n_early *

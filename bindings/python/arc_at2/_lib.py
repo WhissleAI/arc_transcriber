@@ -227,6 +227,8 @@ def _declare(L):
     if hasattr(L, "arc_at2_set_sound_only"):   # libarc 1.8.3
         f("arc_at2_set_sound_only", i, vp, c_char_pp, i)
         f("arc_voiced_seconds", C.c_float, c_float_p, C.c_size_t, C.c_void_p)
+    if hasattr(L, "arc_at2_clip_end"):     # libarc 1.8.5
+        f("arc_at2_clip_end", cp, vp)
     if hasattr(L, "arc_at2_word_cover"):   # libarc 1.8.3
         f("arc_at2_word_times", i, vp)
         f("arc_at2_word_cover", i, vp, C.POINTER(arc_ext_word), i, i, i, C.c_float, c_float_p, c_float_p)

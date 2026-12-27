@@ -708,6 +708,11 @@ int arc_at2_word_times(const arc_at2* m);
  * words next to it, and it is no guarantee: some words are still not covered whole. 0; -1 on a bad argument
  * (ARC_E_ARG) or when the package has no measured margins (ARC_E_UNSUPPORTED): then do not mute by word times. */
 int arc_at2_word_cover(const arc_at2* m, const arc_ext_word* words, int n, int first, int last, float audio_s, float* from, float* to);
+/* What the tags hear at the end of a clip (1.8.5): "none" = the clip as it is, nothing added. Up to 1.8.4 the tags of 1step
+ * Arc Full and Large were read with half a second of silence behind the clip ("silence_0.5s"), which changed their scores,
+ * most of all the voice's. A calibration made on scores of one way does not fit the other: compare before using it. NULL
+ * when m is NULL or has no speech part. The words of Full and Large are still read with the silence. */
+const char* arc_at2_clip_end(const arc_at2* m);
 
 /* One v2 head's read-out for an utterance (heads and labels: docs/v2/tags.md). */
 typedef struct {

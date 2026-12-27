@@ -18,7 +18,8 @@ typedef struct {
 typedef struct {
   int T, d_model;    /* encoder frames (80 ms each) and their width */
   float* H;          /* [T, d_model], time-major: the streamed final encoder output (the tag layer's enc); T includes
-                        the frames of the tail padding (config tail_pad_s) */
+                        the frames of the tail padding (config tail_pad_s). The frames of the chunk in which the clip ends
+                        (up to T_audio) are read without that padding: the words were read with it, before */
   int n_early;       /* early encoder layers kept (arc_at2_asr_early), 0 for models without them */
   float* E;          /* [T, n_early * d_model]: those layers' outputs, frame for frame with H; NULL when n_early is 0 */
   int T_audio;       /* the frames covering the clip: the full-sequence encoder length; H[:T_audio] is the tag input */
@@ -61,7 +62,8 @@ int arc_at2_asr_early(const arc_at2_asr* a, const int** layers);
 /* Live streaming over one continuous audio stream (no per-utterance reset): audio in any chunk size, the log-mel front
  * end computed incrementally (a frame once its 512-sample window is in), full encoder chunks run as soon as their mel
  * frames are in, greedy RNNT over each chunk's new frames. arc_at2_asr_stream_finish appends tail_pad_s of silence and
- * runs the short last chunk, so a finished stream of one clip gives exactly arc_at2_asr_run's tokens and H.
+ * runs the short last chunk, so a finished stream of one clip gives exactly arc_at2_asr_run's tokens and H
+ * (with the last frames read without the silence, as there).
  * Frame / token indices are absolute (from the stream start); arc_at2_asr_stream_trim drops what callers no longer
  * need (H before a frame, tokens before an index), so memory stays bounded in long sessions. */
 typedef struct arc_at2_asr_stream arc_at2_asr_stream;
@@ -71,6 +73,8 @@ int arc_at2_asr_stream_push(arc_at2_asr_stream* s, const float* pcm, size_t n); 
 int arc_at2_asr_stream_finish(arc_at2_asr_stream* s);                              /* tail pad + last chunk; 0 / -1 */
 /* encoder frames so far (absolute count) and H row of absolute frame t (t >= the trim point), NULL if trimmed */
 int arc_at2_asr_stream_frames(const arc_at2_asr_stream* s);
+/* the frames that cover the audio pushed; the same as _frames until the stream is finished */
+int arc_at2_asr_stream_audio_frames(const arc_at2_asr_stream* s);
 const float* arc_at2_asr_stream_H(const arc_at2_asr_stream* s, int t);
 /* the early layers' row [n_early * d_model] of frame t; NULL if trimmed or the model has none. Rows are contiguous in t */
 const float* arc_at2_asr_stream_E(const arc_at2_asr_stream* s, int t);

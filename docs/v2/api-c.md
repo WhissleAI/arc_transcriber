@@ -58,6 +58,7 @@ Always initialise the struct with `arc_at2_config_default`. Fields may be added 
 |---|---|---|
 | `int arc_at2_word_times(const arc_at2* m)` | | 1: word times are corrected for the recogniser's delay (`word_times` in `calibration.json`); 0: as the recogniser wrote them, late for 1step Arc Full and Large (1.8.3) |
 | `int arc_at2_word_cover(const arc_at2* m, const arc_ext_word* words, int n, int first, int last, float audio_s, float* from, float* to)` | | the sound to mute so that words first to last are very likely hidden whole; -1 without measured margins (1.8.3) |
+| `const char* arc_at2_clip_end(const arc_at2* m)` | | what the tags hear at the end of a clip: `"none"` = nothing added. 1step Arc Full and Large were read with half a second of silence up to 1.8.4, so their scores differ from older versions (1.8.5) |
 | `int arc_at2_set_names(arc_at2* m, const arc_name_entry* names, int n)` | linker | the names list (`name`, `kind`, `group`, `aliases`), encoded once; n = 0 clears it. On failure the old list stays. |
 | `int arc_at2_set_names_search(arc_at2* m, int on)` | linker | look for the list in all words, not only in tagged names; overrides what the package says (1.8.4) |
 | `int arc_at2_set_listen(arc_at2* m, float start, float cont)` | asr | experimental, medicine lists, 1step Arc Mini: a second reading with the list in mind; 0, 0 = off (1.8.4) |
