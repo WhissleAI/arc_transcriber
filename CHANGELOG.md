@@ -3,6 +3,13 @@
 Library versions of the C runtime in `c/` (`ARC_VERSION`). The ABI has been 2 throughout. Model versions are listed on the
 [model page](https://huggingface.co/WhissleAI/arc-transcriber).
 
+## Unreleased
+
+- New: add-on heads of the 1step Mini library (`arc_heads_open` / `arc_heads_listen`; Python `arc_at2.Heads`; tool
+  `arc-heads`). **Voice style** (whisper, singing, laughing) and **Everyday sounds** (cough, sneeze, siren, typing and others),
+  both test version 0.1: they miss many sounds, so use them as hints. Files: `scripts/fetch_model.sh at2-heads-voice`.
+  Needs the ONNX Runtime build. See [docs/HEADS.md](docs/HEADS.md).
+
 ## 1.8.5 (2026-12-26)
 
 - **Fixed: 1step Arc Full and Large crashed when they were opened, if the library had been built on Debian** (also in Debian-based Docker

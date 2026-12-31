@@ -122,6 +122,11 @@ class arc_at2_stream_config(C.Structure):
 
 
 # arc.h constants
+class arc_head_mark(C.Structure):
+    _fields_ = [("head", C.c_char_p), ("tag", C.c_char_p), ("start", C.c_float), ("end", C.c_float), ("p", C.c_float),
+                ("cutoff", C.c_float), ("marked", C.c_int)]
+
+
 ASR, TAGS, LINKER, HINDI = 1, 2, 4, 8
 PRECISION = {"auto": 0, "int8": 1, "fp32": 2}
 LOAD = {"mmap": 0, "read": 1}
@@ -227,6 +232,10 @@ def _declare(L):
     if hasattr(L, "arc_at2_set_sound_only"):   # libarc 1.8.3
         f("arc_at2_set_sound_only", i, vp, c_char_pp, i)
         f("arc_voiced_seconds", C.c_float, c_float_p, C.c_size_t, C.c_void_p)
+    if hasattr(L, "arc_heads_open"):       # add-on heads
+        f("arc_heads_open", vp, cp, i)
+        f("arc_heads_listen", i, vp, c_float_p, sz, i, C.POINTER(C.POINTER(arc_head_mark)), C.POINTER(C.c_int))
+        f("arc_heads_close", None, vp)
     if hasattr(L, "arc_at2_clip_end"):     # libarc 1.8.5
         f("arc_at2_clip_end", cp, vp)
     if hasattr(L, "arc_at2_word_cover"):   # libarc 1.8.3

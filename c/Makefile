@@ -40,10 +40,10 @@ endif
 SRC := $(filter-out src/arc_nft2_ort.c src/arc_nft2_none.c,$(wildcard src/*.c)) $(NFT2_BE)
 HDR := $(wildcard src/*.h include/*.h)
 OBJ := $(patsubst src/%.c,$(B)/%.o,$(SRC))
-UNIT := test_num test_ntext test_tidy test_date test_post test_echo test_speaker test_alias test_lm test_at2_hnum test_at2_numbers test_at2_threads test_at2_config test_at2_live test_voiced $(LINKDIR)
+UNIT := test_num test_ntext test_tidy test_date test_post test_echo test_speaker test_alias test_lm test_at2_hnum test_at2_numbers test_at2_threads test_at2_config test_at2_live test_voiced test_heads $(LINKDIR)
 TESTS := $(UNIT) test_moon test_tok test_transcribe test_full store_hash test_whole_long test_score test_stream test_at2_asr test_at2_tags test_at2_link test_at2_api test_at2_hindi test_at2_hindi_api test_at2_live_hindi test_at2_listen
 
-all: $(B)/libarc.a $(B)/arc-transcribe $(B)/arc-stream $(B)/arc-score $(B)/arc-parity $(B)/arc-trim $(B)/arc-nft2 $(B)/arc-at2 $(B)/arc-at2-stream $(B)/arc-at2-live-eval $(B)/nft2-app-example $(B)/at2-live-example $(addprefix $(B)/,$(TESTS))
+all: $(B)/libarc.a $(B)/arc-transcribe $(B)/arc-stream $(B)/arc-score $(B)/arc-parity $(B)/arc-trim $(B)/arc-nft2 $(B)/arc-at2 $(B)/arc-heads $(B)/arc-at2-stream $(B)/arc-at2-live-eval $(B)/nft2-app-example $(B)/at2-live-example $(addprefix $(B)/,$(TESTS))
 
 # the shared library (bindings: Python ctypes, ...): make shared [ARC_ORT=...] -> build[/nft2]/libarc.dylib or .so
 ifeq ($(shell uname -s),Darwin)
@@ -74,6 +74,8 @@ $(B)/arc-parity: tools/arc_parity.c tools/json_out.h $(B)/libarc.a
 $(B)/arc-nft2: tools/arc_nft2.c tools/json_out.h $(B)/libarc.a
 	$(CC) $(CFLAGS) $< $(B)/libarc.a $(LDLIBS) -o $@
 $(B)/arc-at2: tools/arc_at2.c tools/arc_model_name.h $(B)/libarc.a
+	$(CC) $(CFLAGS) $< $(B)/libarc.a $(LDLIBS) -o $@
+$(B)/arc-heads: tools/arc_heads.c tests/wav.h include/arc.h $(B)/libarc.a
 	$(CC) $(CFLAGS) $< $(B)/libarc.a $(LDLIBS) -o $@
 $(B)/arc-at2-stream: tools/arc_at2_stream.c tools/arc_model_name.h $(B)/libarc.a
 	$(CC) $(CFLAGS) $< $(B)/libarc.a $(LDLIBS) -o $@
@@ -111,6 +113,7 @@ test: $(addprefix $(B)/,$(UNIT))
 	$(B)/test_at2_config $(AT2) $(if $(AT2),../examples/example_synth.wav)
 	$(B)/test_at2_live
 	$(B)/test_voiced
+	$(B)/test_heads $(HEADS) $(if $(HEADS),../examples/example_synth.wav)
 	$(if $(LINKDIR),$(B)/test_at2_linkdir $(AT2) $(if $(AT2),../examples/example_synth.wav))
 	$(if $(LINKDIR),$(B)/test_at2_clip_end $(AT2) $(if $(AT2),../examples/example_synth.wav))
 	@if command -v $(PY) >/dev/null 2>&1; then CC="$(CC)" $(PY) ../bindings/python/tests/test_struct_layout.py; else echo "SKIP test_struct_layout: no $(PY)"; fi

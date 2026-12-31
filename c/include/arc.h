@@ -332,6 +332,26 @@ const char* arc_utt_speaker(const arc_result* r, int i);
 int arc_set_diarization(arc_engine* e, const char* mode);
 const char* arc_last_error(void);
 
+/* Add-on heads of the 1step Mini library: small ONNX heads on the first layers of 1step Mini that name things the
+ * transcript model does not (voice style, everyday sounds). They hear the sound by itself, beside any model or none.
+ * A heads folder holds voice.onnx and NAME.onnx + NAME.json for each head (scripts/fetch_model.sh at2-heads-voice).
+ * Needs the ONNX Runtime build; without it arc_heads_open fails with ARC_E_UNSUPPORTED. One handle per thread.
+ * Errors are reported by arc_last_error() / arc_last_error_code(). */
+typedef struct arc_heads arc_heads;
+typedef struct {
+  const char* head;   /* "sound", "style": the file name; valid until arc_heads_close */
+  const char* tag;    /* "siren", "whisper" */
+  float start, end;   /* seconds: the piece that was heard (4 s or 10 s long, as the head was trained) */
+  float p;            /* 0..1 */
+  float cutoff;       /* the head's cutoff for this tag; -1: switched off (never marked) */
+  int marked;         /* 1: p is at or above the cutoff */
+} arc_head_mark;
+arc_heads* arc_heads_open(const char* dir, int threads);   /* NULL on failure */
+/* pcm: 16 kHz mono float, any length. all = 0: only marks; 1: every tag of every piece. *marks is free()d by the
+ * caller. Pieces under 0.3 s or silent give nothing. 0, or -1. */
+int arc_heads_listen(arc_heads* h, const float* pcm, size_t n, int all, arc_head_mark** marks, int* n_marks);
+void arc_heads_close(arc_heads* h);
+
 /* Errors. A call that can fail returns 0 / -1 (int) or NULL (pointer); on failure arc_last_error() gives a message and
  * arc_last_error_code() its category. Both are thread-local: read them on the thread that made the call, right after
  * it (the next call on that thread may overwrite them; the arc_at2_* calls clear them on entry). Create / open calls

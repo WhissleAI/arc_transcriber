@@ -7,6 +7,9 @@
     print(r.utterance.text, [(t.tag, t.text) for t in r.utterance.tags], r.names)
     r = m.tag_text("call Jabari Smith at five")  # typed text: no ONNX Runtime needed
 
+    h = arc_at2.Heads("at2-heads-voice")          # add-on heads: voice style and everyday sounds
+    print(h.listen("clip.wav"))
+
     with m.stream(lookahead="70,1") as s:        # live
         for chunk in chunks:
             for ev in s.push(chunk):
@@ -16,6 +19,7 @@
 Part of arc_transcriber (Whissle Inc.), CC BY-NC 4.0 with the Whissle terms; see LICENSE.
 """
 from ._lib import MIN_LIBARC
+from .heads import HeadMark, Heads
 from .model import (ArcError, ArgumentError, Model, ModelError, StateError, Stream, UnsupportedError, VersionError,
                     read_wav, resolve_model, SAMPLE_RATE)
 from .types import (Event, Head, HeadInfo, Label, ModelInfo, Name, Result, Span, StreamEvent, Utterance, Word)
@@ -45,6 +49,6 @@ def backend() -> str:
     return lib().arc_nft2_backend().decode()
 
 
-__all__ = ["Model", "Stream", "Result", "Utterance", "Word", "Span", "Label", "Head", "Name", "Event", "StreamEvent",
+__all__ = ["Heads", "HeadMark", "Model", "Stream", "Result", "Utterance", "Word", "Span", "Label", "Head", "Name", "Event", "StreamEvent",
            "HeadInfo", "ModelInfo", "ArcError", "ArgumentError", "ModelError", "VersionError", "UnsupportedError",
            "StateError", "read_wav", "resolve_model", "libarc_version", "voiced_seconds", "backend", "SAMPLE_RATE", "MIN_LIBARC"]
