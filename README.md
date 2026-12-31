@@ -108,7 +108,7 @@ and linked names without running Arc's own recogniser.
 ## Add-on heads
 
 Extra read-outs for 1step Mini that you take one at a time: voice style (whisper, singing, laughing), everyday sounds
-(siren, cough, typing and others) and the private details on a form. All are test versions. See [docs/HEADS.md](docs/HEADS.md).
+(siren, cough, typing and others), stuttering, and the private details on a form. All are test versions. See [docs/HEADS.md](docs/HEADS.md).
 
 ## Know the limits
 

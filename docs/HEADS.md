@@ -8,12 +8,13 @@ All are **test version 0.1**, non-commercial (CC BY-NC 4.0 and the Whissle terms
 |---|---|---|---|
 | Voice style | whisper, singing, laughing | `at2-heads-voice` | C, Python, `arc-heads` |
 | Everyday sounds | cough, sneeze, throat clearing, alarm, applause, cheering, horn, laughter, phone ringing, siren, typing, whistle | `at2-heads-voice` | C, Python, `arc-heads` |
+| Stuttering | speech that sounds stuttered (3-second pieces) | `at2-heads-voice` | C, Python, `arc-heads` |
 | Page details | what was filled in on a form, and which of it is private | `at2-head-page-details` | Python (`run.py` in the folder) |
 
-## Voice style and Everyday sounds
+## Voice style, Everyday sounds and Stuttering
 
 They hear the sound by itself (their own first layers of Mini, `voice.onnx`), so they run beside any transcript model, or alone.
-Voice style reads 4-second pieces, Everyday sounds 10-second pieces. 16 kHz mono audio.
+Voice style reads 4-second pieces, Everyday sounds 10-second pieces, Stuttering 3-second pieces. 16 kHz mono audio.
 
 ```sh
 scripts/fetch_model.sh at2-heads-voice
@@ -35,6 +36,9 @@ In C: `arc_heads_open`, `arc_heads_listen`, `arc_heads_close` ([arc.h](../c/incl
 **How far to trust them.** The measured numbers per mark are in the folder's `README.md`. Everyday sounds are often missed (each is found
 19% to 64% of the time); whisper and singing are found 99% of the time or more on recordings made for research, laughing 37%. Use a mark as a hint, never as an alarm, and not for safety or emergency use. On ordinary reading, a
 cough is still marked on about 2% of 10-second pieces and a sneeze on about 2%. They were not measured on real calls.
+
+Stuttering is not a diagnosis. On podcast shows left out of training, 80% to 92% of its marks were right and it found
+36% to 51% of stuttered pieces; under 1% of ordinary reading was marked.
 
 ## Page details
 
