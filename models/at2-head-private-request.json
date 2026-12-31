@@ -1,0 +1,20 @@
+{
+ "name": "at2-head-private-request",
+ "version": "0.1",
+ "model": "1step Mini add-on head: asks for private details (words only)",
+ "description": "A words-only head on 1step Omni Mini 2.1.0 that says how likely a turn or message asks for a password, code or private detail. Test version; run with run.py.",
+ "total_bytes": 14921292,
+ "licence": "CC BY-NC 4.0 and the Whissle terms (LICENSE), non-commercial use only; contains modified third-party models under their own licences",
+ "source": "https://huggingface.co/WhissleAI/1step-omni-tagger/tree/d211f93d5a130db201583460f73efcabce8c141d/heads/private-request",
+ "fetch": "scripts/fetch_model.sh at2-heads-voice",
+ "format_note": "one file per line; scripts/fetch_model.sh parses this file without a JSON library, so keep each entry on one line with the keys in this order",
+ "files": [
+  {"path": "LICENSE", "size": 22053, "sha256": "47377b0214c20476d0c6a2c934d9b9845e54155f8df860e7f668eaf8f460b11a", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/d211f93d5a130db201583460f73efcabce8c141d/heads/private-request/LICENSE"},
+  {"path": "README.md", "size": 1066, "sha256": "acba7fa368e64fbf126b716ca95aebfac83392cf74e0883577dbf0f93e70602c", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/d211f93d5a130db201583460f73efcabce8c141d/heads/private-request/README.md"},
+  {"path": "pii_request.json", "size": 177, "sha256": "6200d9a127a71d9d5e233e6426842e0632248fd15dc93971913f35b340652351", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/d211f93d5a130db201583460f73efcabce8c141d/heads/private-request/pii_request.json"},
+  {"path": "pii_request.onnx", "size": 481495, "sha256": "3d28e899951a1359620017aa8c4fec193f60345da4077f6dbe0b64df6a4e44ee", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/d211f93d5a130db201583460f73efcabce8c141d/heads/private-request/pii_request.onnx"},
+  {"path": "run.py", "size": 1328, "sha256": "99062f1fca520c9255db072a41e72f9d1eec32186c3467c69eadecc368c80df1", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/d211f93d5a130db201583460f73efcabce8c141d/heads/private-request/run.py"},
+  {"path": "tokenizer.model", "size": 251056, "sha256": "07d4e5a63840a53ab2d4d106d2874768143fb3fbdd47938b3910d2da05bfb0a9", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/d211f93d5a130db201583460f73efcabce8c141d/heads/private-request/tokenizer.model"},
+  {"path": "words.onnx", "size": 14164117, "sha256": "695f7f2f639139195b83a5e30cb2e1ecd65af22d61db9e6c3c00fbb1adb9d293", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/d211f93d5a130db201583460f73efcabce8c141d/heads/private-request/words.onnx"}
+ ]
+}
