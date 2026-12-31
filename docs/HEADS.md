@@ -9,6 +9,7 @@ All are **test version 0.1**, non-commercial (CC BY-NC 4.0 and the Whissle terms
 | Voice style | whisper, singing, laughing | `at2-heads-voice` | C, Python, `arc-heads` |
 | Everyday sounds | cough, sneeze, throat clearing, alarm, applause, cheering, horn, laughter, phone ringing, siren, typing, whistle | `at2-heads-voice` | C, Python, `arc-heads` |
 | Stuttering | speech that sounds stuttered (3-second pieces) | `at2-heads-voice` | C, Python, `arc-heads` |
+| Asks for private details | a turn or message asking for a password, code or private detail (words only) | `at2-head-private-request` | `run.py` in the download |
 | Page details | what was filled in on a form, and which of it is private | `at2-head-page-details` | Python (`run.py` in the folder) |
 
 ## Voice style, Everyday sounds and Stuttering
@@ -51,3 +52,9 @@ python run.py form.pdf
 
 It reads the page with PP-OCRv6 small and does not need Mini. It is for US forms and simple label-and-value documents;
 a person must check every page. It has no C API: the page reader around it is Python.
+
+## Asks for private details
+
+`sh scripts/fetch_model.sh at2-head-private-request`, then `python run.py "what is your date of birth and social security number"` in the folder it prints
+(needs numpy, onnxruntime, sentencepiece). Test version 0.1: on 642 test lines 91% of its marks were right and it found 55%. It scores below
+Roblox PII classifier v2 (AP 0.81 against 0.92) and it misses some plain cases such as "can you read me the six digit code we just sent you".
