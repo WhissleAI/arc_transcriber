@@ -1,0 +1,25 @@
+{
+ "name": "at2-head-page-details",
+ "version": "0.1",
+ "model": "1step Mini add-on head: page details",
+ "description": "Test version. Finds what was filled in on a US form and which of it is private. Python: run.py in the folder. See docs/HEADS.md.",
+ "total_bytes": 42823445,
+ "licence": "CC BY-NC 4.0 and the Whissle terms (LICENSE), non-commercial use only; contains modified third-party models under their own licences",
+ "source": "https://huggingface.co/WhissleAI/1step-omni-tagger/tree/2ea3a55b64fbad7b37df3f7599b8e11b59ce8f9a/heads/page-details (gated: accept the terms, then HF_TOKEN or hf auth login)",
+ "fetch": "scripts/fetch_model.sh at2-head-page-details",
+ "format_note": "one file per line; scripts/fetch_model.sh parses this file without a JSON library, so keep each entry on one line with the keys in this order",
+ "files": [
+  {"path": "LICENSE", "size": 22053, "sha256": "47377b0214c20476d0c6a2c934d9b9845e54155f8df860e7f668eaf8f460b11a", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/2ea3a55b64fbad7b37df3f7599b8e11b59ce8f9a/heads/page-details/LICENSE"},
+  {"path": "README.md", "size": 1407, "sha256": "d1ca7b12d11830025d8ff232064777807e7702df2edbbf591bd14e3f479aa8dc", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/2ea3a55b64fbad7b37df3f7599b8e11b59ce8f9a/heads/page-details/README.md"},
+  {"path": "head.json", "size": 556, "sha256": "9d93006c00725b5f488bd25f9cef1c8139dcb6fb5c52a1dd284bd1646274bc6a", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/2ea3a55b64fbad7b37df3f7599b8e11b59ce8f9a/heads/page-details/head.json"},
+  {"path": "head.onnx", "size": 2204631, "sha256": "f0a4d4b844b2a460b3664fea5849b248f8a5d8b5a9bb9648a4f17bdb4ad33b23", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/2ea3a55b64fbad7b37df3f7599b8e11b59ce8f9a/heads/page-details/head.onnx"},
+  {"path": "head.safetensors", "size": 9409408, "sha256": "732efcd0845c691180ca7c0b9f806b1b0535dda9dbd6bdd1b1b4c8b49f03c168", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/2ea3a55b64fbad7b37df3f7599b8e11b59ce8f9a/heads/page-details/head.safetensors"},
+  {"path": "heads.py", "size": 3968, "sha256": "effbfd4a0c265b10dd473432939ff1a0a813b38274a9ea708ac5dc857968e7d7", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/2ea3a55b64fbad7b37df3f7599b8e11b59ce8f9a/heads/page-details/heads.py"},
+  {"path": "reader/SOURCE.md", "size": 411, "sha256": "4584e036523df4daa2abad2b66de882c3b7cd800e8bbdaf6705994ee1dbb0a9f", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/2ea3a55b64fbad7b37df3f7599b8e11b59ce8f9a/heads/page-details/reader/SOURCE.md"},
+  {"path": "reader/chars.json", "size": 131073, "sha256": "46f800890c516f8a4e9e9d690f1ef9dc8d36782333463363d80307d572acb8be", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/2ea3a55b64fbad7b37df3f7599b8e11b59ce8f9a/heads/page-details/reader/chars.json"},
+  {"path": "reader/find.onnx", "size": 9880512, "sha256": "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/2ea3a55b64fbad7b37df3f7599b8e11b59ce8f9a/heads/page-details/reader/find.onnx"},
+  {"path": "reader/read.onnx", "size": 21159411, "sha256": "6204b05a1119d5c45863da381c2ab2cb9035ffce84eb313c2f4ebeaa54db6c76", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/2ea3a55b64fbad7b37df3f7599b8e11b59ce8f9a/heads/page-details/reader/read.onnx"},
+  {"path": "reader.py", "size": 9028, "sha256": "73e411fb0fa62b581cbeadbc12648442aa594b90767e1f10d9c3bef90d58c300", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/2ea3a55b64fbad7b37df3f7599b8e11b59ce8f9a/heads/page-details/reader.py"},
+  {"path": "run.py", "size": 987, "sha256": "c4bcc0fc2bb2bdcc68d15651897c787ac49ea0fc963a9f21b99035ee1c113342", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/2ea3a55b64fbad7b37df3f7599b8e11b59ce8f9a/heads/page-details/run.py"}
+ ]
+}

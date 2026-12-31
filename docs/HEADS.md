@@ -1,0 +1,49 @@
+# Add-on heads (1step Mini library)
+
+Small heads that give 1step Mini one more job each. They do not change the model: take the ones you need.
+All are **test version 0.1**, non-commercial (CC BY-NC 4.0 and the Whissle terms). The files are on the gated model repo
+[WhissleAI/1step-omni-tagger](https://huggingface.co/WhissleAI/1step-omni-tagger) under `heads/` (accept the terms once, then `hf auth login`).
+
+| Head | What it names | Files | How to run |
+|---|---|---|---|
+| Voice style | whisper, singing, laughing | `at2-heads-voice` | C, Python, `arc-heads` |
+| Everyday sounds | cough, sneeze, throat clearing, alarm, applause, cheering, horn, laughter, phone ringing, siren, typing, whistle | `at2-heads-voice` | C, Python, `arc-heads` |
+| Page details | what was filled in on a form, and which of it is private | `at2-head-page-details` | Python (`run.py` in the folder) |
+
+## Voice style and Everyday sounds
+
+They hear the sound by itself (their own first layers of Mini, `voice.onnx`), so they run beside any transcript model, or alone.
+Voice style reads 4-second pieces, Everyday sounds 10-second pieces. 16 kHz mono audio.
+
+```sh
+scripts/fetch_model.sh at2-heads-voice
+make -C c ARC_ORT=/path/to/onnxruntime          # the heads need the ONNX Runtime build
+c/build/nft2/arc-heads ~/.cache/arc/at2-heads-voice recording.wav         # marks
+c/build/nft2/arc-heads ~/.cache/arc/at2-heads-voice recording.wav --all   # every chance
+```
+
+```python
+import arc_at2                                   # make -C c shared ARC_ORT=/path/to/onnxruntime
+with arc_at2.Heads("at2-heads-voice") as h:
+    for m in h.listen("recording.wav"):
+        print(m.start, m.end, m.head, m.tag, round(m.p, 2))
+```
+
+In C: `arc_heads_open`, `arc_heads_listen`, `arc_heads_close` ([arc.h](../c/include/arc.h), "Add-on heads"). For live sound, call
+`arc_heads_listen` every few seconds on the last 10 seconds, as the [demo](https://1step.whissle.ai) does.
+
+**How far to trust them.** The measured numbers per mark are in the folder's `README.md`. Everyday sounds are often missed (each is found
+19% to 64% of the time); whisper and singing are found 99% of the time or more on recordings made for research, laughing 37%. Use a mark as a hint, never as an alarm, and not for safety or emergency use. On ordinary reading, a
+cough is still marked on about 2% of 10-second pieces and a sneeze on about 2%. They were not measured on real calls.
+
+## Page details
+
+```sh
+scripts/fetch_model.sh at2-head-page-details
+cd ~/.cache/arc/at2-head-page-details
+pip install numpy onnxruntime opencv-python-headless pillow pypdfium2
+python run.py form.pdf
+```
+
+It reads the page with PP-OCRv6 small and does not need Mini. It is for US forms and simple label-and-value documents;
+a person must check every page. It has no C API: the page reader around it is Python.

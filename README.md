@@ -105,6 +105,11 @@ with m.stream() as s:
 **Already have a speech recogniser?** Send its words with `m.tag_words(...)`, or typed text with `m.tag_text(...)`. You get tags
 and linked names without running Arc's own recogniser.
 
+## Add-on heads
+
+Extra read-outs for 1step Mini that you take one at a time: voice style (whisper, singing, laughing), everyday sounds
+(siren, cough, typing and others) and the private details on a form. All are test versions. See [docs/HEADS.md](docs/HEADS.md).
+
 ## Know the limits
 
 - **Not a redaction or moderation tool.** Private details and safety labels miss too much on real speech. Keep a person in
