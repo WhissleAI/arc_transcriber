@@ -1,24 +1,24 @@
 {
  "name": "at2-heads-voice",
- "version": "0.1",
+ "version": "0.2",
  "model": "1step Mini add-on heads: voice style, everyday sounds and stuttering",
  "description": "Test version. Three small heads on the first layers of 1step Mini, for libarc arc_heads_open(dir) (ONNX Runtime build) and the folder's run.py. See docs/HEADS.md.",
- "total_bytes": 17226625,
+ "total_bytes": 17226051,
  "licence": "CC BY-NC 4.0 and the Whissle terms (LICENSE), non-commercial use only; contains modified third-party models under their own licences",
- "source": "https://huggingface.co/WhissleAI/1step-omni-tagger/tree/6b480def43a8077dbd1e02893853723b7b759608/heads/voice (gated: accept the terms, then HF_TOKEN or hf auth login)",
+ "source": "https://huggingface.co/WhissleAI/1step-omni-tagger/tree/dccc203eaffdc2c388ecd177e9ec4496fc0b4fc5/heads/voice (gated: accept the terms, then HF_TOKEN or hf auth login)",
  "fetch": "scripts/fetch_model.sh at2-heads-voice",
  "format_note": "one file per line; scripts/fetch_model.sh parses this file without a JSON library, so keep each entry on one line with the keys in this order",
  "files": [
-  {"path": "LICENSE", "size": 22053, "sha256": "47377b0214c20476d0c6a2c934d9b9845e54155f8df860e7f668eaf8f460b11a", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/6b480def43a8077dbd1e02893853723b7b759608/heads/voice/LICENSE"},
-  {"path": "LICENSE-moonshine", "size": 14180, "sha256": "fa7d1174dd8af6a7cd280be20b80d10095ed4c19b5b20b61a7715c3ad790dc5f", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/6b480def43a8077dbd1e02893853723b7b759608/heads/voice/LICENSE-moonshine"},
-  {"path": "README.md", "size": 3922, "sha256": "b4eb3dbf7ffe0eb9d4f55a5a4e13a7c624468d45fc6b4171584fc838ae04abb9", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/6b480def43a8077dbd1e02893853723b7b759608/heads/voice/README.md"},
-  {"path": "run.py", "size": 1874, "sha256": "2da0f554abb65e89cec7374313481151b28153499974e85c1580a3cafcd5b188", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/6b480def43a8077dbd1e02893853723b7b759608/heads/voice/run.py"},
-  {"path": "sound.json", "size": 3305, "sha256": "7cd6a0a34ce6e71969e973a14f22bc8d3c5235f06ba529d0dddb678b0d7e1f02", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/6b480def43a8077dbd1e02893853723b7b759608/heads/voice/sound.json"},
-  {"path": "sound.onnx", "size": 2016405, "sha256": "310a82dc803a76407d9b9447127a1d29539026da12f3b15c72709828d9112393", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/6b480def43a8077dbd1e02893853723b7b759608/heads/voice/sound.onnx"},
-  {"path": "stutter.json", "size": 192, "sha256": "b1b7c4e86e5d76aaef8c9613a0e7b329dd4352422e24d117cf3c1647a0cd76b5", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/6b480def43a8077dbd1e02893853723b7b759608/heads/voice/stutter.json"},
-  {"path": "stutter.onnx", "size": 269273, "sha256": "c06d33dd2549d15c09551157556cf9308cb92caf00051a693645551e4a134a58", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/6b480def43a8077dbd1e02893853723b7b759608/heads/voice/stutter.onnx"},
-  {"path": "style.json", "size": 1249, "sha256": "354d148c648216780915e68ec86283a48887dbc3915c5a2d35a96bd63e74925b", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/6b480def43a8077dbd1e02893853723b7b759608/heads/voice/style.json"},
-  {"path": "style.onnx", "size": 518238, "sha256": "acee715a965b4401aee5498e4e2e6db6d09567fed1f28dae86e7fac22fc7494f", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/6b480def43a8077dbd1e02893853723b7b759608/heads/voice/style.onnx"},
-  {"path": "voice.onnx", "size": 14375934, "sha256": "1d1c44dff1a5396751d4db375083439f539f3f65cca771a4e3e4c28e52252bba", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/6b480def43a8077dbd1e02893853723b7b759608/heads/voice/voice.onnx"}
+  {"path": "LICENSE", "size": 22053, "sha256": "47377b0214c20476d0c6a2c934d9b9845e54155f8df860e7f668eaf8f460b11a", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/dccc203eaffdc2c388ecd177e9ec4496fc0b4fc5/heads/voice/LICENSE"},
+  {"path": "LICENSE-moonshine", "size": 14180, "sha256": "fa7d1174dd8af6a7cd280be20b80d10095ed4c19b5b20b61a7715c3ad790dc5f", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/dccc203eaffdc2c388ecd177e9ec4496fc0b4fc5/heads/voice/LICENSE-moonshine"},
+  {"path": "README.md", "size": 4288, "sha256": "38c64169327432402f71d22941a06c5678bd106dfc699152b9b3e8be37b73deb", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/dccc203eaffdc2c388ecd177e9ec4496fc0b4fc5/heads/voice/README.md"},
+  {"path": "run.py", "size": 1904, "sha256": "f6e7ac49ad2a65bc72f01c0112bd6eebd7e2990d7e89d601f5d8d5d2e18e1815", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/dccc203eaffdc2c388ecd177e9ec4496fc0b4fc5/heads/voice/run.py"},
+  {"path": "sound.json", "size": 2736, "sha256": "f7a95a2eb78d8ad97506ab1cc05e756075b76b42a8404d6a7fa16f6e14ba833a", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/dccc203eaffdc2c388ecd177e9ec4496fc0b4fc5/heads/voice/sound.json"},
+  {"path": "sound.onnx", "size": 2016307, "sha256": "c05a63f60572bade990f8964fb3c912c2c910bd507c8bfc4fbcefb29c6cd0d69", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/dccc203eaffdc2c388ecd177e9ec4496fc0b4fc5/heads/voice/sound.onnx"},
+  {"path": "stutter.json", "size": 192, "sha256": "b1b7c4e86e5d76aaef8c9613a0e7b329dd4352422e24d117cf3c1647a0cd76b5", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/dccc203eaffdc2c388ecd177e9ec4496fc0b4fc5/heads/voice/stutter.json"},
+  {"path": "stutter.onnx", "size": 269273, "sha256": "c06d33dd2549d15c09551157556cf9308cb92caf00051a693645551e4a134a58", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/dccc203eaffdc2c388ecd177e9ec4496fc0b4fc5/heads/voice/stutter.onnx"},
+  {"path": "style.json", "size": 1044, "sha256": "ce66ecf89c3d51dcb3f77d8df731d798004a7a95061871425cea7a226098f228", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/dccc203eaffdc2c388ecd177e9ec4496fc0b4fc5/heads/voice/style.json"},
+  {"path": "style.onnx", "size": 518140, "sha256": "de63fcd97a5c86cc5439919b26bebda72bb3441d92e64bc9749f0d3807235578", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/dccc203eaffdc2c388ecd177e9ec4496fc0b4fc5/heads/voice/style.onnx"},
+  {"path": "voice.onnx", "size": 14375934, "sha256": "1d1c44dff1a5396751d4db375083439f539f3f65cca771a4e3e4c28e52252bba", "url": "https://huggingface.co/WhissleAI/1step-omni-tagger/resolve/dccc203eaffdc2c388ecd177e9ec4496fc0b4fc5/heads/voice/voice.onnx"}
  ]
 }

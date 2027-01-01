@@ -1,7 +1,7 @@
 # Add-on heads (1step Mini library)
 
 Small heads that give 1step Mini one more job each. They do not change the model: take the ones you need.
-All are **test version 0.1**, non-commercial (CC BY-NC 4.0 and the Whissle terms). The files are on the gated model repo
+All are test versions (Voice style and Everyday sounds 0.2, the others as marked below), non-commercial (CC BY-NC 4.0 and the Whissle terms). The files are on the gated model repo
 [WhissleAI/1step-omni-tagger](https://huggingface.co/WhissleAI/1step-omni-tagger) under `heads/` (accept the terms once, then `hf auth login`).
 
 | Head | What it names | Files | How to run |
@@ -34,22 +34,22 @@ with arc_at2.Heads("at2-heads-voice") as h:
 In C: `arc_heads_open`, `arc_heads_listen`, `arc_heads_close` ([arc.h](../c/include/arc.h), "Add-on heads"). For live sound, call
 `arc_heads_listen` every few seconds on the last 10 seconds, as the [demo](https://1step.whissle.ai) does.
 
-**How far to trust them.** Measured on recordings the heads never heard, with the files you download:
+**How far to trust them.** Voice style and Everyday sounds are version 0.2. Measured on recordings the heads never heard, by running the
+download's own program on each clip:
 
 | Mark | Marks that are right | Found |
 |---|---|---|
-| Whisper | 100% | 83% |
-| Singing | 100% | 50% |
-| Laughing | 61% | 35% |
+| Whisper | 100% | 98% |
+| Singing | 92% | 100% |
+| Laughing | 94% | 34% |
 
-Everyday sounds are often missed: each is found 16% to 46% of the time, and 51% to 100% of its marks are right (cough is the lowest). Use a
-mark as a hint, never as an alarm, and not for safety or emergency use. These were research recordings, not real calls.
+It found 88% of the laughs in recordings like those it learned from, and 9% of the laughs in another set. Everyday sounds are often missed:
+each is found 12% to 66% of the time (alarms least), and 70% to 100% of its marks are right. Use a mark as a hint, never as an alarm, and not
+for safety or emergency use. These were research recordings, not real calls. On ordinary reading, laughter is still marked on 0.8% of
+10-second pieces and a sneeze on 0.4%. The measured numbers per mark are in the folder's `README.md`.
 
-*Corrected on 31 December 2026: earlier figures here and in the folder's `README.md` were measured on inputs the download does not produce, and
-several were too high. The `README.md` on the model repo still shows the earlier figures; use the ones on this page.*
-
-On ordinary reading, a
-cough is still marked on about 2% of 10-second pieces and a sneeze on about 2%. They were not measured on real calls.
+*31 December 2026: version 0.1 did worse than its first published figures said, because those were measured on inputs the download does not
+produce. Version 0.2 was retrained on the inputs it does produce. Fetch it again with `scripts/fetch_model.sh at2-heads-voice`.*
 
 Stuttering is not a diagnosis. On podcast shows left out of training, 80% to 92% of its marks were right and it found
 36% to 51% of stuttered pieces; under 1% of ordinary reading was marked.
