@@ -34,8 +34,21 @@ with arc_at2.Heads("at2-heads-voice") as h:
 In C: `arc_heads_open`, `arc_heads_listen`, `arc_heads_close` ([arc.h](../c/include/arc.h), "Add-on heads"). For live sound, call
 `arc_heads_listen` every few seconds on the last 10 seconds, as the [demo](https://1step.whissle.ai) does.
 
-**How far to trust them.** The measured numbers per mark are in the folder's `README.md`. Everyday sounds are often missed (each is found
-19% to 64% of the time); whisper and singing are found 99% of the time or more on recordings made for research, laughing 37%. Use a mark as a hint, never as an alarm, and not for safety or emergency use. On ordinary reading, a
+**How far to trust them.** Measured on recordings the heads never heard, with the files you download:
+
+| Mark | Marks that are right | Found |
+|---|---|---|
+| Whisper | 100% | 83% |
+| Singing | 100% | 50% |
+| Laughing | 61% | 35% |
+
+Everyday sounds are often missed: each is found 16% to 46% of the time, and 51% to 100% of its marks are right (cough is the lowest). Use a
+mark as a hint, never as an alarm, and not for safety or emergency use. These were research recordings, not real calls.
+
+*Corrected on 31 December 2026: earlier figures here and in the folder's `README.md` were measured on inputs the download does not produce, and
+several were too high. The `README.md` on the model repo still shows the earlier figures; use the ones on this page.*
+
+On ordinary reading, a
 cough is still marked on about 2% of 10-second pieces and a sneeze on about 2%. They were not measured on real calls.
 
 Stuttering is not a diagnosis. On podcast shows left out of training, 80% to 92% of its marks were right and it found
